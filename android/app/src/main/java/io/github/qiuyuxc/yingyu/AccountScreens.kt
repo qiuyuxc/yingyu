@@ -142,9 +142,13 @@ import top.yukonga.miuix.kmp.basic.Text
             SettingsRow("lock", "修改密码", "验证当前密码后更新") { vm.navigate("password") }
         }
         GlassCard(Modifier.fillMaxWidth()) {
-            ExpandRow("高级功能", "供脚本与自动化使用", advanced) { advanced = !advanced }
+            ExpandRow("高级功能", "API 令牌与 S3 上传凭据", advanced) { advanced = !advanced }
             AnimatedVisibility(advanced, enter = expandVertically(tween(duration)) + fadeIn(tween(duration)), exit = shrinkVertically(tween(duration)) + fadeOut(tween(duration))) {
-                SettingsRow("key", "API 访问令牌", "创建或撤销本账户的访问令牌") { vm.navigate("tokens") }
+                Column {
+                    SettingsRow("key", "API 访问令牌", "用于脚本调用映屿 HTTP API") { vm.navigate("tokens") }
+                    Divider(Modifier.padding(horizontal = 8.dp))
+                    SettingsRow("key", "S3 上传凭据", "用于 Twikoo 等客户端签名上传") { vm.navigate("s3-upload") }
+                }
             }
         }
         Hint("当前站点：" + LocalSession.current?.baseUrl.orEmpty())
@@ -173,7 +177,7 @@ import top.yukonga.miuix.kmp.basic.Text
             Field("新密码", password, { password = it }, password = true, placeholder = "至少 10 个字符", enabled = !vm.working)
             Field("确认新密码", confirmation, { confirmation = it }, password = true, enabled = !vm.working)
             if (confirmation.isNotEmpty() && confirmation != password) Text("两次输入的密码不一致", fontSize = AppType.caption, color = androidx.compose.ui.graphics.Color(0xFFCA6262))
-            Hint("更新后撤销其他登录会话和已有 API 令牌，本机保持登录。")
+            Hint("更新后撤销其他登录会话、API 令牌和 S3 上传凭据，本机保持登录。")
             Action("保存密码", Modifier.fillMaxWidth(), primary = true,
                 enabled = !vm.working && current.isNotEmpty() && password.length >= 10 && password == confirmation) {
                 vm.work("密码已更新") {
@@ -214,7 +218,7 @@ import top.yukonga.miuix.kmp.basic.Text
                     }
                 } else {
                     Text("验证 " + pending.getString("email"), fontSize = AppType.section, lineHeight = 19.sp)
-                    Hint("验证成功前原邮箱继续有效。更换后撤销其他会话和已有 API 令牌。")
+                    Hint("验证成功前原邮箱继续有效。更换后撤销其他会话、API 令牌和 S3 上传凭据。")
                     if (!pending.optBoolean("delivered")) Hint("验证码尚未成功发送，请重新发送。")
                     Field("6 位验证码", code, { code = it.filter(Char::isDigit).take(6) }, keyboardType = KeyboardType.Number, enabled = !vm.working)
                     Hint("剩余有效时间 ${(remainingSeconds(pending.optString("expiresAt"), now) + 59) / 60} 分钟 · 剩余 ${pending.optInt("remainingAttempts")} 次尝试")
@@ -243,7 +247,18 @@ import top.yukonga.miuix.kmp.basic.Text
     var token by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
     val context = LocalContext.current
-    Page(vm, "API 访问令牌", "用于脚本上传和访问本人的资源") {
+    Page(vm, "API 访问令牌", "用于脚本调用本账号的 HTTP API") {
+        LocalSession.current?.let { session ->
+            val address = "${session.baseUrl}/api/images"
+            GlassCard(Modifier.fillMaxWidth()) {
+                ConnectionEndpoint("API 上传地址", address) {
+                    copy(context, address)
+                    vm.message = "API 上传地址已复制"
+                }
+                Hint("POST · multipart/form-data · 文件字段 file")
+                Hint("请求头 Authorization: Bearer <令牌>")
+            }
+        }
         GlassCard(Modifier.fillMaxWidth()) {
             Field("令牌名称", name, { name = it.take(40) }, placeholder = "例如：博客上传", enabled = !vm.working)
             Action("创建令牌", primary = true, enabled = !vm.working && name.isNotBlank()) { vm.work {

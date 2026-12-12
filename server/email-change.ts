@@ -2,7 +2,7 @@ import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { HTTPException } from 'hono/http-exception';
 import type { EmailChangeStatus, PendingEmailChange } from '../shared/types.js';
 import type { AppConfig } from './config.js';
-import { audit, now, transaction, type DB, type Row } from './db.js';
+import { audit, now, revokeUserAccessKeys, transaction, type DB, type Row } from './db.js';
 import { createMailService } from './mail.js';
 import { equalSecret, hashToken, RateLimiter, verifyPassword } from './security.js';
 
@@ -107,7 +107,7 @@ export function createEmailChangeService(db: DB, config: AppConfig) {
       }
       db.prepare('UPDATE users SET email=?,email_verified_at=? WHERE id=?').run(pending.email, now(), userId);
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
-      db.prepare('DELETE FROM api_tokens WHERE user_id=?').run(userId);
+      revokeUserAccessKeys(db,userId);
       db.prepare('DELETE FROM email_tokens WHERE user_id=?').run(userId);
       db.prepare('DELETE FROM email_change_requests WHERE user_id=?').run(userId);
       audit(db, userId, 'account.email', userId, '更换登录邮箱：' + user.email + ' → ' + pending.email + '；撤销已有会话与访问令牌');
@@ -118,7 +118,7 @@ export function createEmailChangeService(db: DB, config: AppConfig) {
   };
   const notify = (previousEmail: string, email: string) => mail.send('email-changed', previousEmail, {
     title: '登录邮箱已更换',
-    paragraphs: ['你的账户已于 ' + now() + ' 更换登录邮箱。', '新登录邮箱：' + email, '今后请使用新邮箱和原密码登录。其他设备的登录状态、个人 API 令牌和原有找回链接已撤销。', '如果不是你本人操作，请尽快联系站点管理员。'],
+    paragraphs: ['你的账户已于 ' + now() + ' 更换登录邮箱。', '新登录邮箱：' + email, '今后请使用新邮箱和原密码登录。其他设备的登录状态、个人 API 令牌、S3 上传凭据和原有找回链接已撤销。', '如果不是你本人操作，请尽快联系站点管理员。'],
     action: { label: '前往站点', url: config.publicUrl + '/login' },
   });
   return { status, request, resend, confirm, notify };

@@ -63,6 +63,20 @@ data class QuotaRequest(val id: String, val userName: String, val current: Long,
 fun JSONObject.nullableString(key: String) = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
 fun jsonOf(vararg values: Pair<String, Any?>) = JSONObject().apply { values.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) } }
 fun <T> JSONArray.mapObjects(transform: (JSONObject) -> T): List<T> = (0 until length()).map { transform(getJSONObject(it)) }
+internal fun JSONObject.twikooS3Config(): String {
+    val connection = getJSONObject("connection")
+    val entry = getJSONObject("credential")
+    return listOf(
+        "IMAGE_CDN=s3",
+        "S3_ENDPOINT=${connection.getString("endpoint")}",
+        "S3_BUCKET=${entry.getString("bucket")}",
+        "S3_REGION=${connection.getString("region")}",
+        "S3_ACCESS_KEY_ID=${entry.getString("accessKeyId")}",
+        "S3_SECRET_ACCESS_KEY=${getString("secretAccessKey")}",
+        "S3_FORCE_PATH_STYLE=${connection.getBoolean("forcePathStyle")}",
+    ).joinToString("\n")
+}
+
 fun String.html() = replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 fun bytes(value: Long): String {
     val units = listOf("B", "KB", "MB", "GB", "TB")

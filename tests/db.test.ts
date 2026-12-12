@@ -18,15 +18,17 @@ test('a version-one database is migrated without losing an image or changing act
     db.prepare('UPDATE storage_providers SET active=0').run();
     db.prepare("INSERT INTO storage_providers(id,name,kind,config,active,created_at) VALUES('external','External','s3','{}',1,?)").run(createdAt);
   });
-  db.exec('ALTER TABLE images DROP COLUMN state_changed_at; ALTER TABLE users DROP COLUMN email_verified_at; DROP TABLE email_change_requests; PRAGMA user_version=1');
+  db.exec('ALTER TABLE images DROP COLUMN state_changed_at; ALTER TABLE users DROP COLUMN email_verified_at; DROP TABLE email_change_requests; DROP TABLE s3_objects; DROP TABLE s3_credentials; PRAGMA user_version=1');
   db.close();
   db = openDatabase(dataDir);
   const image = db.prepare('SELECT * FROM images WHERE id=?').get(imageId) as Row;
   assert.equal(image.name, 'image.png');
   assert.equal(image.state_changed_at, createdAt);
   assert.equal((db.prepare('SELECT id FROM storage_providers WHERE active=1').get() as Row).id, 'external');
-  assert.equal((db.prepare('PRAGMA user_version').get() as Row).user_version, 7);
+  assert.equal((db.prepare('PRAGMA user_version').get() as Row).user_version, 8);
   assert.equal(db.prepare('SELECT * FROM email_change_requests').all().length, 0);
+  assert.equal(db.prepare('SELECT * FROM s3_objects').all().length, 0);
+  assert.equal(db.prepare('SELECT * FROM s3_credentials').all().length, 0);
   assert.ok((db.prepare('SELECT email_verified_at FROM users WHERE id=?').get(user.id) as Row).email_verified_at);
 });
 

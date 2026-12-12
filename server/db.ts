@@ -41,6 +41,16 @@ export function openDatabase(dataDir: string) {
       created_at TEXT NOT NULL,
       last_used_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS s3_credentials (
+      bucket TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      access_key_id TEXT NOT NULL UNIQUE,
+      secret_config TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS s3_credentials_owner ON s3_credentials(user_id);
     CREATE TABLE IF NOT EXISTS storage_providers (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -77,6 +87,13 @@ export function openDatabase(dataDir: string) {
     CREATE INDEX IF NOT EXISTS images_owner ON images(user_id,state,created_at);
     CREATE INDEX IF NOT EXISTS images_storage ON images(storage_id);
     CREATE INDEX IF NOT EXISTS images_album ON images(album_id,state,created_at,id);
+    CREATE TABLE IF NOT EXISTS s3_objects (
+      bucket TEXT NOT NULL,
+      object_key TEXT NOT NULL,
+      image_id TEXT NOT NULL UNIQUE REFERENCES images(id) ON DELETE CASCADE,
+      etag TEXT NOT NULL,
+      PRIMARY KEY(bucket,object_key)
+    );
     CREATE TABLE IF NOT EXISTS quota_requests (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id),
@@ -180,7 +197,7 @@ export function openDatabase(dataDir: string) {
         .run('legacy-announcement', legacy.loginAnnouncementTitle?.trim() || '站点公告', legacy.loginAnnouncementContent, legacy.loginAnnouncementEnabled ? 'published' : 'draft', legacy.loginAnnouncementEnabled ? 1 : 0, time, time, legacy.loginAnnouncementEnabled ? time : null);
     }
     db.prepare("DELETE FROM settings WHERE key IN ('loginAnnouncementEnabled','loginAnnouncementTitle','loginAnnouncementContent')").run();
-    db.exec('PRAGMA user_version = 7');
+    db.exec('PRAGMA user_version = 8');
   });
   db.prepare("INSERT OR IGNORE INTO storage_providers(id,name,kind,config,active,created_at) VALUES('local','本地存储','local','{}',1,?)").run(now());
   return db;
@@ -202,6 +219,11 @@ export function transaction<T>(db: DB, fn: () => T): T {
 
 export function getSettings(db: DB): SiteSettings {
   return Object.fromEntries((db.prepare('SELECT key,value FROM settings').all() as Row[]).map(row => [row.key, JSON.parse(row.value)])) as unknown as SiteSettings;
+}
+
+export function revokeUserAccessKeys(db: DB, userId: string) {
+  db.prepare('DELETE FROM api_tokens WHERE user_id=?').run(userId);
+  db.prepare('DELETE FROM s3_credentials WHERE user_id=?').run(userId);
 }
 
 export function userView(db: DB, row: Row): User {

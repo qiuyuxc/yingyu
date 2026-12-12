@@ -6,16 +6,16 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { randomUUID, randomInt, createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 import { z, ZodError } from 'zod';
-import { GiB, MiB, type StorageConfig } from '../shared/types.js';
+import { GiB, MiB, s3StoragePresets, type StorageConfig } from '../shared/types.js';
 import type { AppConfig } from './config.js';
-import { audit, getSettings, insertUser, now, transaction, userView, type DB, type Row } from './db.js';
+import { audit, getSettings, insertUser, now, revokeUserAccessKeys, transaction, userView, type DB, type Row } from './db.js';
 import { decryptConfig, encryptConfig, equalSecret, hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from './security.js';
-import { inspectImage } from './image.js';
-import { createStore, validateStorage } from './storage.js';
+import { createImageService } from './images.js';
+import { createS3Service } from './s3.js';
+import { createStore, publicObjectUrl, validateStorage } from './storage.js';
 import { createQuotaProvisioner, provisionIdempotent } from './quota.js';
 import { createMailService, mailSchema } from './mail.js';
 import { createAvatarService, AVATAR_LIMIT } from './avatars.js';
-import { publicObjectUrl } from './storage.js';
 import { createEmailChangeService } from './email-change.js';
 import { isMobileAuthRequest, mobileAdminAllowed, mobileAuthPrefix, mobileSessionDays } from './mobile.js';
 
@@ -29,12 +29,13 @@ const storageSchema=z.object({
   name:nameSchema,
   kind:z.enum(['local','s3','r2','webdav']),
   config:z.object({
+    preset:z.enum(s3StoragePresets).optional(),
     endpoint:z.string().trim().max(2048).optional(),region:z.string().trim().max(80).optional(),bucket:z.string().trim().max(255).optional(),
     publicBaseUrl:z.string().trim().max(2048).optional(),
     accessKeyId:z.string().trim().max(500).optional(),secretAccessKey:z.string().max(2000).optional(),username:z.string().trim().max(255).optional(),
     password:z.string().max(2000).optional(),path:z.string().trim().max(1024).optional(),forcePathStyle:z.boolean().optional(),
   }),
-});
+}).refine(input=>input.kind==='s3'||!input.config.preset,{message:'该存储类型不支持 S3 预设'});
 
 async function json<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let body: unknown;
@@ -143,6 +144,9 @@ export function createApp(db: DB, config: AppConfig) {
     return provider;
   };
   const providerStore=(provider:Row) => createStore(provider.kind,decryptConfig(provider.config,config.encryptionKey),config.dataDir);
+  const imageService=createImageService(db,id=>providerStore(storageRow(id)));
+  const s3=createS3Service(db,config,imageService,limiter);
+  app.all('/s3/*',c=>s3.handle(c.req.raw));
   const quotaView=(row:Row) => ({
     id:row.id,userId:row.user_id,userName:row.user_name,userEmail:row.user_email,currentQuota:row.current_quota,
     requestedBytes:row.requested_bytes,reason:row.reason,status:row.status,adminNote:row.admin_note,createdAt:row.created_at,reviewedAt:row.reviewed_at,
@@ -213,7 +217,7 @@ export function createApp(db: DB, config: AppConfig) {
       if(!row) throw new HTTPException(400,{message:'重置链接无效或已过期，请重新申请'});
       db.prepare('UPDATE users SET password_hash=?,email_verified_at=COALESCE(email_verified_at,?) WHERE id=?').run(passwordHash,now(),row.user_id);
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.user_id);
-      db.prepare('DELETE FROM api_tokens WHERE user_id=?').run(row.user_id);
+      revokeUserAccessKeys(db,row.user_id);
       db.prepare('DELETE FROM email_tokens WHERE user_id=?').run(row.user_id);
       db.prepare('DELETE FROM email_change_requests WHERE user_id=?').run(row.user_id);
       audit(db,row.user_id,'account.password',row.user_id,'通过邮件重置密码并撤销全部会话与令牌');
@@ -375,7 +379,7 @@ export function createApp(db: DB, config: AppConfig) {
     transaction(db,()=>{
       db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(passwordHash,user.id);
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
-      db.prepare('DELETE FROM api_tokens WHERE user_id=?').run(user.id);
+      revokeUserAccessKeys(db,user.id);
       db.prepare('DELETE FROM email_tokens WHERE user_id=?').run(user.id);
       db.prepare('DELETE FROM email_change_requests WHERE user_id=?').run(user.id);
       audit(db,user.id,'account.password',user.id,'更新密码并撤销已有会话与访问令牌');
@@ -395,6 +399,20 @@ export function createApp(db: DB, config: AppConfig) {
   app.delete('/api/account/tokens/:id',c => {
     if (c.get('authKind')==='token') throw new HTTPException(403, { message:'请在网页登录后管理令牌' });
     db.prepare('DELETE FROM api_tokens WHERE id=? AND user_id=?').run(c.req.param('id'),c.get('user').id);
+    return c.json({ ok:true });
+  });
+
+  app.use('/api/account/s3-credentials/*',async(c,next)=>{
+    if (c.get('authKind')==='token') throw new HTTPException(403, { message:'请通过网页或 App 登录后管理 S3 上传凭据' });
+    await next();
+  });
+  app.get('/api/account/s3-credentials',c=>c.json(s3.list(c.get('user').id)));
+  app.post('/api/account/s3-credentials',async c=>{
+    const {name}=await json(c,z.object({ name:nameSchema }));
+    return c.json(s3.issue(c.get('user').id,c.get('sessionHash'),name),201);
+  });
+  app.delete('/api/account/s3-credentials/:bucket',c=>{
+    s3.revoke(c.get('user').id,c.req.param('bucket'));
     return c.json({ ok:true });
   });
 
@@ -457,38 +475,10 @@ export function createApp(db: DB, config: AppConfig) {
     const file=body.file;
     if (!(file instanceof File)) throw new HTTPException(400, { message:'请选择一张图片（file 字段）' });
     if (file.size===0 || file.size>settings.maxUploadBytes) throw new HTTPException(413, { message:`图片为空或超过 ${settings.maxUploadBytes/MiB} MB` });
-    const buffer=Buffer.from(await file.arrayBuffer());
-    const info=inspectImage(buffer);
     const visibility=z.enum(['public','private']).parse(body.visibility||'public');
     const albumId=typeof body.albumId==='string' && body.albumId?body.albumId:null;
-    if (albumId && !db.prepare('SELECT id FROM albums WHERE id=? AND user_id=?').get(albumId,user.id)) throw new HTTPException(400, { message:'相册不存在' });
-    const provider=db.prepare('SELECT * FROM storage_providers WHERE active=1').get() as Row|undefined;
-    if (!provider) throw new HTTPException(503, { message:'管理员尚未启用存储' });
-    const id=randomUUID();const objectKey=`${user.id}/${id}.${info.ext}`;
-    const filename=file.name.replace(/[\u0000-\u001f\u007f/\\]/g,'_').slice(0,200)||`image.${info.ext}`;
-    transaction(db,()=>{
-      const reserved=db.prepare("UPDATE users SET reserved_bytes=reserved_bytes+? WHERE id=? AND status='active' AND used_bytes+reserved_bytes+?<=quota_bytes").run(file.size,user.id,file.size);
-      if (!reserved.changes) throw new HTTPException(409, { message:'剩余配额不足，请先释放空间或申请扩容' });
-      const startedAt=now();
-      db.prepare('INSERT INTO images(id,user_id,storage_id,object_key,name,size,mime,width,height,album_id,visibility,created_at,state_changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,user.id,provider.id,objectKey,filename,file.size,info.mime,info.width,info.height,albumId,visibility,startedAt,startedAt);
-    });
-    try {
-      await providerStore(provider).put(objectKey,buffer,info.mime);
-      transaction(db,()=>{
-        const finished=db.prepare("UPDATE images SET state='ready',state_changed_at=? WHERE id=? AND state='uploading'").run(now(),id);
-        if (!finished.changes) throw new Error('上传记录已经被清理');
-        db.prepare('UPDATE users SET reserved_bytes=reserved_bytes-?,used_bytes=used_bytes+? WHERE id=?').run(file.size,file.size,user.id);
-      });
-    } catch (error) {
-      // The provider may have persisted the object before a network failure.
-      // Keep its reservation until deletion succeeds, so cleanup can be retried.
-      try {
-        await providerStore(provider).delete(objectKey);
-        transaction(db,()=>{ const removed=db.prepare("DELETE FROM images WHERE id=? AND state='uploading'").run(id);if (removed.changes) db.prepare('UPDATE users SET reserved_bytes=reserved_bytes-? WHERE id=?').run(file.size,user.id); });
-      } catch { audit(db,null,'storage.cleanup.pending',id,'上传未完成，保留空间预留等待重试清理'); }
-      throw new HTTPException(502, { message:'存储写入失败，请联系管理员检查存储连接' });
-    }
-    const row=db.prepare('SELECT i.*,s.name AS storage_name FROM images i JOIN storage_providers s ON s.id=i.storage_id WHERE i.id=?').get(id) as Row;
+    const buffer=Buffer.from(await file.arrayBuffer());
+    const row=await imageService.upload(user.id,buffer,{ name:file.name,visibility,albumId });
     return c.json({ image:imageView(row),user:userView(db,db.prepare('SELECT * FROM users WHERE id=?').get(user.id) as Row) },201);
   });
   app.patch('/api/images/:id',async c=>{
@@ -500,22 +490,7 @@ export function createApp(db: DB, config: AppConfig) {
     return c.json({ image:imageView(db.prepare('SELECT i.*,s.name AS storage_name FROM images i JOIN storage_providers s ON s.id=i.storage_id WHERE i.id=?').get(row.id) as Row) });
   });
 
-  const deleteImage=async(row:Row,actor:Row) => {
-    if (row.state!=='ready') throw new HTTPException(409, { message:'图片正在处理，请稍后再试' });
-    const startedAt=now();
-    const lock=db.prepare("UPDATE images SET state='deleting',state_changed_at=? WHERE id=? AND state='ready'").run(startedAt,row.id);
-    if (!lock.changes) throw new HTTPException(409, { message:'图片正在处理，请稍后再试' });
-    try { await providerStore(storageRow(row.storage_id)).delete(row.object_key); }
-    catch { db.prepare("UPDATE images SET state='ready',state_changed_at=? WHERE id=? AND state='deleting' AND state_changed_at=?").run(now(),row.id,startedAt);throw new HTTPException(502, { message:'存储删除失败，配额保持原值，请稍后重试' }); }
-    transaction(db,()=>{
-      const removed=db.prepare("DELETE FROM images WHERE id=? AND state='deleting' AND state_changed_at=?").run(row.id,startedAt);
-      if (removed.changes) {
-        db.prepare('UPDATE users SET used_bytes=used_bytes-? WHERE id=?').run(row.size,row.user_id);
-        audit(db,actor.id,'image.delete',row.id,row.name);
-      }
-    });
-  };
-  app.delete('/api/images/:id',async c=>{ await deleteImage(ownedImage(c.req.param('id'),c.get('user')),c.get('user'));return c.json({ ok:true }); });
+  app.delete('/api/images/:id',async c=>{ await imageService.remove(ownedImage(c.req.param('id'),c.get('user')),c.get('user').id);return c.json({ ok:true }); });
 
   app.get('/i/:id',async c => {
     const row=db.prepare("SELECT i.*,u.status AS owner_status FROM images i JOIN users u ON u.id=i.user_id WHERE i.id=? AND i.state='ready'").get(c.req.param('id')) as Row|undefined;
@@ -531,9 +506,7 @@ export function createApp(db: DB, config: AppConfig) {
       c.header('Cache-Control','no-store');
       return c.redirect(publicObjectUrl(storageConfig.publicBaseUrl,row.object_key),302);
     }
-    let object: ReadableStream<Uint8Array>|Buffer;
-    try { object=await providerStore(storageRow(row.storage_id)).get(row.object_key); }
-    catch { throw new HTTPException(502, { message:'图片暂时无法读取' }); }
+    const object=await imageService.read(row);
     c.header('Content-Type',row.mime);
     c.header('Content-Length',String(row.size));
     // Short public cache keeps privacy changes, suspension, and deletion bounded.
@@ -615,7 +588,7 @@ export function createApp(db: DB, config: AppConfig) {
       }
       if (input.quotaBytes!==undefined || input.tier!==undefined) createQuotaProvisioner(db).grant({ userId:row.id,quotaBytes:input.quotaBytes??row.quota_bytes,tier:input.tier??row.tier,reason:input.reason },actor.id);
       db.prepare('UPDATE users SET status=?,role=? WHERE id=?').run(input.status??row.status,input.role??row.role,row.id);
-      if (input.status==='suspended' || (input.role!==undefined && input.role!==row.role)) { db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.id);db.prepare('DELETE FROM api_tokens WHERE user_id=?').run(row.id);db.prepare('DELETE FROM email_change_requests WHERE user_id=?').run(row.id); }
+      if (input.status==='suspended' || (input.role!==undefined && input.role!==row.role)) { db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.id);revokeUserAccessKeys(db,row.id);db.prepare('DELETE FROM email_change_requests WHERE user_id=?').run(row.id); }
       audit(db,actor.id,'user.update',row.id,JSON.stringify({ status:input.status,role:input.role }));
       return db.prepare('SELECT * FROM users WHERE id=?').get(row.id) as Row;
     });
@@ -762,7 +735,7 @@ export function createApp(db: DB, config: AppConfig) {
   app.delete('/api/admin/images/:id',async c=>{
     const row=db.prepare('SELECT * FROM images WHERE id=?').get(c.req.param('id')) as Row|undefined;
     if (!row) throw new HTTPException(404, { message:'图片不存在' });
-    await deleteImage(row,c.get('user'));return c.json({ ok:true });
+    await imageService.remove(row,c.get('user').id);return c.json({ ok:true });
   });
   app.get('/api/admin/maintenance',c=>c.json({ pending:db.prepare("SELECT i.id,i.name,i.state,i.size,i.created_at AS createdAt,i.state_changed_at AS stateChangedAt,u.name AS ownerName,s.name AS storageName FROM images i JOIN users u ON u.id=i.user_id JOIN storage_providers s ON s.id=i.storage_id WHERE i.state!='ready' ORDER BY i.state_changed_at LIMIT 100").all() }));
   app.post('/api/admin/maintenance/:id/cleanup',async c=>{

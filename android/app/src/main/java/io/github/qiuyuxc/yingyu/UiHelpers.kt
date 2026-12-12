@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +40,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -295,6 +297,22 @@ private fun removeNativePopupShadow(view: View) {
             if (description != null) Text(description, fontSize = AppType.small, lineHeight = 13.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Glyph("next", Modifier.size(14.dp), colors.muted)
+    }
+}
+
+@Composable internal fun ConnectionEndpoint(label: String, address: String, onCopy: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Hint(label)
+            SelectionContainer {
+                Text(address, fontFamily = FontFamily.Monospace, fontSize = AppType.body, lineHeight = AppType.bodyLine)
+            }
+        }
+        Action("复制端点", compact = true, onClick = onCopy)
     }
 }
 

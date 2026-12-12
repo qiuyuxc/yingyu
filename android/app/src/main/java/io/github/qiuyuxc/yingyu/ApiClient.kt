@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal const val S3_UPLOAD_CREDENTIALS_PATH = "/api/account/s3-credentials"
+
 class ApiException(val status: Int, val payload: JSONObject) : IOException(payload.optString("error", "请求失败，请稍后重试"))
 
 internal fun localHttpHost(host: String): Boolean {
@@ -104,6 +106,9 @@ class ApiClient(private val store: SessionStore, val http: OkHttpClient = OkHttp
             return result
         } catch (e: ApiException) { if (e.status == 401 && session.value?.token == current.token) clear(); throw e }
     }
+    internal suspend fun createS3UploadConfig(name: String): String =
+        request(S3_UPLOAD_CREDENTIALS_PATH, "POST", jsonOf("name" to name)).twikooS3Config()
+
     suspend fun logout() {
         val current = session.value ?: return
         try { execute(current.baseUrl, "/api/mobile/v1/auth/logout", "POST", jsonOf().toBody(), current.token) }

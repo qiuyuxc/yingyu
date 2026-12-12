@@ -2,6 +2,8 @@ export const GiB = 1024 ** 3;
 export const MiB = 1024 ** 2;
 export type Role = 'user' | 'admin';
 export type StorageKind = 'local' | 's3' | 'r2' | 'webdav';
+export const s3StoragePresets = ['aws', 'minio', 'cos', 'backblaze', 'wasabi', 'spaces'] as const;
+export type S3StoragePreset = typeof s3StoragePresets[number];
 export type ImageVisibility = 'public' | 'private';
 
 export interface MobileSession {
@@ -62,6 +64,7 @@ export interface HostedImage {
 export interface Album { id: string; name: string; count: number; createdAt: string; coverUrl?: string | null }
 
 export interface StorageConfig {
+  preset?: S3StoragePreset;
   publicBaseUrl?: string;
   endpoint?: string;
   region?: string;
@@ -159,3 +162,17 @@ export interface AdminOverview {
 }
 
 export interface ApiToken { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string | null }
+
+export interface S3AccessEntry {
+  bucket: string;
+  name: string;
+  accessKeyId: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface S3Connection {
+  endpoint: string;
+  region: string;
+  forcePathStyle: true;
+}

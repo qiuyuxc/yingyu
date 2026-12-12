@@ -6,6 +6,21 @@ on:
   pull_request:
     paths: ['android/**', 'scripts/android-notices.py', 'LICENSE', 'NOTICE', '.github/workflows/android.yml']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Build a signed Release APK
+        type: boolean
+        default: false
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -34,6 +49,47 @@ jobs:
       - name: Build and verify
         working-directory: android
         run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Prepare release signing
+        if: inputs.release
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/yingyu-release.keystore"
+      - name: Build signed release
+        if: inputs.release
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/yingyu-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease :app:lintRelease
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          output = Path('app/build/outputs/apk/release')
+          metadata = json.loads((output / 'output-metadata.json').read_text())
+          version = metadata['elements'][0]['versionName']
+          release = Path('../release-assets')
+          release.mkdir(exist_ok=True)
+          (release / f'yingyu-{version}.apk').write_bytes((output / 'app-release.apk').read_bytes())
+          PY
+      - uses: actions/upload-artifact@v7
+        if: inputs.release
+        with:
+          name: yingyu-android-release
+          path: release-assets/*.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: yingyu-android-debug

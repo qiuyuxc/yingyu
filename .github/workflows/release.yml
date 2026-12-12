@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify release versions
+        id: version
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          assert.equal(process.env.GITHUB_REF_TYPE, 'tag', 'Run this workflow on a version tag');
+          const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+          const android = readFileSync('android/app/build.gradle.kts', 'utf8').match(/versionName = "([^"]+)"/)[1];
+          assert.equal(process.env.GITHUB_REF_NAME, 'v' + version);
+          assert.equal(android, version);
+          appendFileSync(process.env.GITHUB_OUTPUT, `number=${version}\n`);
+          JS
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: write
+  android:
+    needs: version
+    uses: ./.github/workflows/android.yml
+    with:
+      release: true
+    secrets: inherit
+  publish:
+    needs: [version, ci, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_VERSION: ${{ needs.version.outputs.number }}
+      IMAGE_DIGEST: ${{ needs.ci.outputs.image_digest }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: yingyu-android-release
+          path: release-assets
+      - name: Prepare checksums and release notes
+        working-directory: release-assets
+        run: |
+          sha256sum "yingyu-${RELEASE_VERSION}.apk" > SHA256SUMS.txt
+          gh api "repos/${GH_REPO}/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body > "$RUNNER_TEMP/release-notes.md"
+          cat >> "$RUNNER_TEMP/release-notes.md" <<EOF
+
+          Android 安装包使用 Release 构建，支持 Android 8.0 及以上，通过 HTTPS 连接自建站点。SHA256SUMS.txt 提供安装包校验值。
+
+          容器镜像支持 linux/amd64 和 linux/arm64。
+
+          \`ghcr.io/${GH_REPO}:${RELEASE_VERSION}\`
+
+          镜像摘要为 \`${IMAGE_DIGEST}\`。
+          EOF
+      - name: Publish GitHub Release
+        working-directory: release-assets
+        run: |
+          if gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft > "$RUNNER_TEMP/release-is-draft"; then
+            if test "$(cat "$RUNNER_TEMP/release-is-draft")" != true; then
+              gh release view "$RELEASE_TAG" --json url --jq .url
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "映屿 ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          gh release upload "$RELEASE_TAG" "yingyu-${RELEASE_VERSION}.apk#Android 正式安装包" 'SHA256SUMS.txt#SHA256 校验值' --clobber
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi

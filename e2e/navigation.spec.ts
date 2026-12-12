@@ -1,4 +1,5 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type CDPSession, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { test, completeAuthentication, withPostLoginAnnouncement } from './helpers';
 
@@ -12,6 +13,12 @@ async function enterWorkspace(page: Page, identity = 'tour-a') {
   await page.getByLabel('密码', { exact: true }).fill(PASSWORD);
   await completeAuthentication(page, '登录我的空间');
   await expect(page.getByRole('dialog', { name: '使用引导' })).toBeVisible();
+}
+
+async function swipe(cdp: CDPSession, x: number, y: number, dx: number, dy: number, cancel = false) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i / 6, y: y + dy * i / 6 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] });
 }
 
 test('tour follows real upload actions, waits for successful upload and copying, and can replay before logout', async ({ page }) => {
@@ -119,23 +126,18 @@ test('mobile horizontal gestures open and close navigation while vertical and in
   await enterWorkspace(page, 'gesture');
   await page.getByRole('button', { name: '跳过引导' }).click();
   const cdp = await context.newCDPSession(page);
-  const swipe = async (x: number, y: number, dx: number, dy: number, cancel = false) => {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i / 6, y: y + dy * i / 6 }] });
-    await cdp.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] });
-  };
   const sidebar = page.locator('#workspace-navigation');
   const heading = await page.getByRole('heading', { name: '我的图片', exact: true }).boundingBox();
-  await swipe(40, heading!.y + 12, 130, 3, true);
+  await swipe(cdp, 40, heading!.y + 12, 130, 3, true);
   await expect(sidebar).not.toHaveClass(/expanded/);
-  await swipe(40, heading!.y + 12, 8, 140);
+  await swipe(cdp, 40, heading!.y + 12, 8, 140);
   await expect(sidebar).not.toHaveClass(/expanded/);
-  await swipe(40, heading!.y + 12, 140, 3);
+  await swipe(cdp, 40, heading!.y + 12, 140, 3);
   await expect(sidebar).toHaveClass(/expanded/);
   await expect(page.locator('.workspace-body')).toHaveAttribute('inert', '');
   await expect(sidebar).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   const label = await sidebar.locator('.nav-section-label').first().boundingBox();
-  await swipe(175, label!.y + 5, -120, 2);
+  await swipe(cdp, 175, label!.y + 5, -120, 2);
   await expect(sidebar).not.toHaveClass(/expanded/);
   await page.getByRole('button', { name: '打开导航' }).click();
   await page.getByRole('navigation', { name: '工作台导航' }).getByRole('link', { name: '上传图片', exact: true }).click();
@@ -144,12 +146,121 @@ test('mobile horizontal gestures open and close navigation while vertical and in
   await page.getByRole('button', { name: '打开导航' }).click();
   await page.getByRole('navigation', { name: '工作台导航' }).getByRole('link', { name: /^我的图片/ }).click();
   const input = await page.locator('.search-field input').boundingBox();
-  await swipe(input!.x + 12, input!.y + 12, 100, 1);
+  await swipe(cdp, input!.x + 12, input!.y + 12, 100, 1);
   await expect(sidebar).not.toHaveClass(/expanded/);
   await page.getByRole('button', { name: '打开导航' }).click();
   await page.keyboard.press('Escape');
   await expect(sidebar).not.toHaveClass(/expanded/);
   await expect(page.getByRole('button', { name: '打开导航' })).toBeFocused();
+});
+
+test('mobile sidebar scrolls inside an opaque panel without moving the page', async ({ page, context, isMobile }) => {
+  test.skip(!isMobile, 'This drawer is used on mobile.');
+  await enterWorkspace(page, 'gesture');
+  await page.getByRole('button', { name: '跳过引导' }).click();
+  await page.setViewportSize({ width: 360, height: 460 });
+  await page.goto('/app/settings');
+  await expect(page.getByRole('heading', { name: '账户设置', exact: true })).toBeVisible();
+  const pageScroll = await page.evaluate(() => {
+    window.scrollTo({ top: 180, behavior: 'instant' });
+    return window.scrollY;
+  });
+  expect(pageScroll).toBeGreaterThan(0);
+
+  const cdp = await context.newCDPSession(page);
+  await swipe(cdp, 8, 230, 140, 2);
+  const sidebar = page.locator('#workspace-navigation');
+  await expect(sidebar).toHaveClass(/expanded/);
+  await expect(sidebar).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  await expect(sidebar).toHaveCSS('backdrop-filter', 'none');
+  await expect(sidebar).toHaveCSS('background-color', 'rgb(245, 245, 245)');
+  await expect(page.locator('.sidebar-scrim')).toHaveCSS('backdrop-filter', 'none');
+  const scrollArea = sidebar.locator('.sidebar-scroll');
+  const bounds = await sidebar.boundingBox();
+  await swipe(cdp, 182, 390, 0, -240);
+  await expect.poll(() => scrollArea.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await scrollArea.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(sidebar.locator('.sidebar-account')).toBeInViewport({ ratio: 1 });
+  await swipe(cdp, 182, 390, 1, -150);
+  expect(await sidebar.boundingBox()).toEqual(bounds);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
+
+  await page.setViewportSize({ width: 360, height: 540 });
+  await expect.poll(() => sidebar.evaluate(element => {
+    const height = window.visualViewport?.height ?? innerHeight;
+    return Math.abs(element.getBoundingClientRect().bottom - (height - 10));
+  })).toBeLessThan(1);
+  await page.keyboard.press('Escape');
+  await expect(sidebar).not.toHaveClass(/expanded/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
+});
+
+test('mobile sidebar stays fully painted while scrolling over photos in light and dark themes', async ({ page, context, isMobile }) => {
+  test.skip(!isMobile, 'This drawer is used on mobile.');
+  await enterWorkspace(page, 'gesture');
+  await page.getByRole('button', { name: '跳过引导' }).click();
+  const upload = await page.request.post('/api/images', {
+    headers: { Origin: ORIGIN },
+    multipart: { file: { name: 'sidebar-background.jpg', mimeType: 'image/jpeg', buffer: await readFile(resolve('public/samples/lake.jpg')) } },
+  });
+  expect(upload.status()).toBe(201);
+  await page.setViewportSize({ width: 360, height: 460 });
+  await page.goto('/app');
+  await expect(page.locator('.image-card img').first()).toBeVisible();
+  const pageScroll = await page.evaluate(() => {
+    window.scrollTo({ top: 240, behavior: 'instant' });
+    return window.scrollY;
+  });
+  expect(pageScroll).toBeGreaterThan(0);
+  const cdp = await context.newCDPSession(page);
+  await swipe(cdp, 8, 230, 140, 2);
+  const sidebar = page.locator('#workspace-navigation');
+  await expect(sidebar).toHaveClass(/expanded/);
+  await expect.poll(() => sidebar.evaluate(element => element.getBoundingClientRect().left)).toBe(10);
+  const bounds = (await sidebar.boundingBox())!;
+  const frames: string[] = [];
+  cdp.on('Page.screencastFrame', frame => {
+    frames.push(frame.data);
+    void cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    frames.length = 0;
+    await cdp.send('Page.startScreencast', { format: 'png', maxWidth: 360, maxHeight: 460, everyNthFrame: 1 });
+    await swipe(cdp, 180, 390, 0, -240);
+    await swipe(cdp, 180, 150, 0, 240);
+    await swipe(cdp, 180, 390, 0, -240);
+    await cdp.send('Page.stopScreencast');
+    expect(frames.length).toBeGreaterThan(0);
+    const gaps = await page.evaluate(async ({ frames, bounds }) => {
+      const gaps: number[] = [];
+      for (const [index, frame] of frames.entries()) {
+        const image = new window.Image();
+        image.src = 'data:image/png;base64,' + frame;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const drawing = canvas.getContext('2d')!;
+        drawing.drawImage(image, 0, 0);
+        // The padding beside the scrollable links must stay solid in every frame.
+        const scale = image.width / innerWidth;
+        const top = Math.ceil((bounds.y + 40) * scale);
+        const height = Math.floor((bounds.height - 80) * scale);
+        const pixels = drawing.getImageData(Math.floor((bounds.x + bounds.width - 8) * scale), top, 1, height).data;
+        const torn = Array.from({ length: height }, (_, row) => row * 4).some(offset =>
+          [0, 1, 2].some(channel => Math.abs(pixels[offset + channel] - pixels[channel]) > 4));
+        if (torn) gaps.push(index);
+      }
+      return gaps;
+    }, { frames, bounds });
+    for (const index of gaps) await test.info().attach(`${theme}-sidebar-gap-${index}`, { body: Buffer.from(frames[index], 'base64'), contentType: 'image/png' });
+    expect(gaps, `${theme} sidebar has missing paint in captured frames`).toEqual([]);
+    expect(await sidebar.boundingBox()).toEqual(bounds);
+    expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
+  }
 });
 
 test('announcements appear only after login, keep published history in the center, and remember each revision', async ({ page, request }) => {

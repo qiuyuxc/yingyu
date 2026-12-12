@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
                                     "password" -> PasswordScreen(vm)
                                     "email" -> EmailScreen(vm)
                                     "tokens" -> TokensScreen(vm)
+                                    "s3-upload" -> S3UploadScreen(vm)
                                     "avatar-history" -> AvatarsScreen(vm)
                                     "settings" -> AppSettingsScreen(vm)
                                     "appearance" -> AppearanceScreen(vm)

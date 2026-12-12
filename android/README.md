@@ -26,6 +26,8 @@ Kotlin + Jetpack Compose + Miuix 原生客户端。支持 Android 8.0（API 26�
 
 “我的”提供个人资料、空间、公告中心、应用设置和管理员入口。账户设置将昵称与头像放在同一资料区域，登录邮箱与密码位于账户安全，历史头像及 API 令牌按需展开。子页面按进入路径返回，相册内容返回相册目录。头像保留、历史切换、清理重试与到期提醒均保留。
 
+接入 Twikoo 时，可在「我的 → 账户设置 → 高级功能 → S3 上传凭据」查看端点、Region 和寻址方式，并创建凭据、复制配置。密钥仅在创建时展示。App 和网页共用本账户的凭据列表，撤销后已发布的公开图片仍可访问。脚本用的 Bearer 令牌和上传地址位于同一菜单里的「API 访问令牌」。使用 S3 凭据需要同步更新站点后端。 [Twikoo 配置说明](../README.md#用-s3-接入-twikoo-评论图片)
+
 公告包括登录后最新弹窗、图片页横条、未读标记、完整正文、连续浏览历史和全部已读。“不再弹出”按站点、账号、公告与版本保存在本机；公告更新后再次提醒。横条关闭后按内容记忆，内容更新后重新展示。应用设置可关闭公告弹窗。公告同步在登录或恢复 App 时执行，未登录时不展示。独立的本地测试站点预置弹窗、横条及历史公告以便验收。
 
 底部四个入口：
@@ -55,6 +57,8 @@ cd android
 ```
 
 安装包：`app/build/outputs/apk/debug/app-debug.apk`。Debug APK 使用开发签名，供测试安装；正式分发前应配置自己的发布签名并保管签名文件。仓库不包含签名密钥。
+
+Release 构建可通过环境变量 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 配置签名，再运行 `./gradlew :app:assembleRelease :app:lintRelease`，签名安装包位于 `app/build/outputs/apk/release/app-release.apk`。推送版本标签后，GitHub Release 工作流会从仓库 Secrets 读取签名配置，完成测试并发布正式 APK 和 SHA256 校验值。版本号需要与根目录 `package.json` 一致。
 
 当前机器使用 ARM64 / Termux 工具链时，可通过命令参数指定其原生 aapt2，**不需要修改共享 Gradle 配置**：
 

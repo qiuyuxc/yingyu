@@ -1,6 +1,6 @@
 # 映屿 · 免费多用户图床
 
-React 实现的 MIUIX 风格紧凑界面，配合通透玻璃面板。默认使用系统黑白配色，并提供森林绿和雾蓝；浅色、灰黑色深色和跟随系统模式可独立设置并保存在浏览器。黑白配色使用中性灰阶，基础字号为 **11px**，支持桌面和手机。
+React 实现的 MIUIX 风格紧凑界面，配合通透玻璃面板。默认使用系统黑白配色，并提供森林绿和雾蓝；浅色、灰黑色深色和跟随系统模式可独立设置并保存在浏览器。黑白配色使用中性灰阶，手机基础字号为 **11px**，桌面正文和主导航为 **14px**，支持桌面和手机。
 
 首页示例相册自动滑动淡入淡出，可手动切换或暂停，也会随页面滚动滑动淡出。悬停、键盘聚焦、页面隐藏和离开视口时暂停自动轮播；系统开启“减少动态效果”后关闭自动轮播和位移动画。卡片、弹窗、按钮及首页区块有轻量过渡。
 
@@ -92,7 +92,7 @@ npm run dev
 - 图片：批量选择、拖拽、剪贴板粘贴、三个并发上传任务、上传进度和失败重试。支持 JPG、PNG、GIF、WebP、AVIF，默认单张 20 MB。
 - 资源库：网格与列表、名称搜索、排序、公开与私密筛选、收藏、相册、批量移动和删除。
 - 分享：图片直链、Markdown、HTML、BBCode。私密原图需所有者登录；管理员可通过网页登录审核。
-- 账户：名称、密码、登录邮箱、外观和个人 API 令牌。更换邮箱需验证当前密码和新邮箱验证码；修改密码或邮箱会撤销其他会话和已有令牌。
+- 账户：名称、密码、登录邮箱、外观、个人 API 令牌和 S3 上传凭据。更换邮箱需验证当前密码和新邮箱验证码。修改密码或邮箱会撤销其他会话和已有访问凭据。
 - 配额：默认 1 GB，可在站点设置中调整新用户额度。用户提交所需**总配额**及用途，管理员批准、退回或直接调额。
 - 后台：站点统计、用户和图片管理、扩容审核、存储管理、公告、注册开关、上传上限和操作记录。
 - 公告：用户登录后才展示大公告，未登录页面不弹出；“公告中心”保存已发布的历史公告。后台独立的“公告管理”支持草稿、预览、发布、撤回、删除和图片页横条设置。只弹最新一条启用弹窗的公告；“不再弹出”按账号和当前公告版本在浏览器内记忆，内容更新后重新提醒。图片页的小公告关闭后也按账号和内容保存在当前浏览器，刷新、切换页面或重新登录后保持隐藏，内容更新后再次显示。正文保留换行，最多 10000 字。
@@ -110,7 +110,13 @@ npm run dev
 | 类型 | 配置 |
 | --- | --- |
 | 本地 | 开箱可用，对象位于 `data/objects/` |
-| S3 兼容 | 服务端点、存储桶、Region、Access Key ID、Secret Access Key；MinIO 等服务可使用路径式寻址 |
+| Amazon S3 | 填写存储桶的 Region，预填对应的服务端点 |
+| MinIO | 填写 MinIO 的 S3 API 地址，默认使用路径式寻址 |
+| 腾讯云 COS | 填写存储桶的 Region，桶名含 APPID 后缀，使用 SecretId 和 SecretKey |
+| Backblaze B2 | 使用存储桶的 S3 Endpoint 和对应 Region，凭据填写 `keyID` 和 `applicationKey` |
+| Wasabi | 填写存储桶的 Region，预填对应的 S3 服务端点 |
+| DigitalOcean Spaces | 端点填写桶所在数据中心，例如 `https://sgp1.digitaloceanspaces.com`，签名 Region 用 `us-east-1` |
+| 自定义 S3 兼容存储 | 填写服务端点、存储桶、Region 和密钥，按服务要求选择寻址方式 |
 | Cloudflare R2 | HTTPS 账户端点、存储桶、S3 Access Key ID 和 Secret Access Key；Region 自动使用 `auto` |
 | WebDAV | 完整服务端点、存储目录、用户名、密码或应用密码 |
 
@@ -155,6 +161,10 @@ PUBLIC_URL=http://localhost:8787 npm start
 ```
 
 构建产物为 `dist/` 和 `dist-server/`。上述命令在 **http://localhost:8787** 同时提供前端、API 和原图，支持前端路由刷新。
+
+GitHub Actions 在 `main` 通过测试后构建并推送 `ghcr.io/qiuyuxc/yingyu:main`，镜像支持 `linux/amd64` 和 `linux/arm64`。推送与 `package.json` 和 Android `versionName` 一致的 `v*` 标签后，Release 工作流会运行完整 CI、发布版本镜像和 `latest`，并将签名的 Android Release APK 与 SHA256 校验值发布到 GitHub Releases。预发布版本使用独立版本标签。
+
+CI 使用仓库的 `GITHUB_TOKEN` 推送 GHCR。Android 签名使用仓库 Secrets 中的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。后续版本应使用同一签名证书以支持覆盖安装。
 
 线上运行时，在 `.env` 中设置：
 
@@ -202,6 +212,24 @@ curl 'http://localhost:5173/api/images' \
 | `GET /api/albums` / `POST /api/albums` | 相册列表与创建 |
 | `GET /api/auth/me` | 当前用户及配额 |
 | `GET /api/quota/requests` / `POST /api/quota/requests` | 免费扩容申请 |
+
+### 用 S3 接入 Twikoo 评论图片
+
+在网页的「账户设置 → S3 上传凭据」或 Android 的「我的 → 账户设置 → 高级功能 → S3 上传凭据」创建凭据并复制连接配置。页面顶部显示可复制的 S3 端点、Region 和寻址方式。Secret Access Key 只在创建时显示。将以下值填入支持 S3 图床的 Twikoo 管理面板。 [Twikoo 图片上传文档](https://twikoo.js.org/faq.html#vercel%E3%80%81%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2%E6%97%A0%E6%B3%95%E4%B8%8A%E4%BC%A0%E5%9B%BE%E7%89%87)
+
+| Twikoo 配置项 | 值 |
+| --- | --- |
+| `IMAGE_CDN` | `s3` |
+| `S3_ENDPOINT` | 映屿端点，例如 `https://images.example.com/s3` |
+| `S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` | 创建凭据时显示的值 |
+| `S3_REGION` | `us-east-1` |
+| `S3_FORCE_PATH_STYLE` | `true` |
+| `S3_PATH_PREFIX` | 可选，例如 `twikoo` |
+| `S3_CDN_URL` | 留空，直接使用映屿的图片链接 |
+
+上传到当前默认存储，遵循映屿的图片格式和单张大小限制，计入创建凭据的账号配额，并出现在“我的图片”。图片默认公开，地址形如 `https://images.example.com/s3/<Bucket>/<对象键>`。在映屿设为私密或删除后，公开链接会失效。撤销凭据会停止新的签名请求，已发布的公开图片链接仍可访问。
+
+接口使用路径式寻址和请求头 SigV4，支持单次 `PutObject`、`GetObject`、`HeadObject`、`DeleteObject` 和 `HeadBucket`。同一对象键和内容的上传可重试，上传不同内容时请换用新键。列桶、列对象、分片上传和预签名 URL 不在当前接口范围内。使用自定义反向代理时须保留客户端请求的 `Host` 和 `/s3` 路径。Nginx 可用 `proxy_set_header Host $http_host;` 保留 `Host`。
 
 ## 外部配额接口
 

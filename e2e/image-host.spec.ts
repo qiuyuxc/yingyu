@@ -99,11 +99,13 @@ async function noHorizontalOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 }
 
-test('home page renders at 11px with working theme and FAQ controls', async ({ page }, info) => {
+test('home page adapts typography and has working theme and FAQ controls', async ({ page }, info) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /让图片，\s*自由流动。/ })).toBeVisible();
   await expect(page.getByRole('link', { name: '开始使用' })).toBeVisible();
-  expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('11px');
+  const desktop = info.project.name === 'desktop';
+  await expect(page.locator('body')).toHaveCSS('font-size', desktop ? '14px' : '11px');
+  await expect(page.locator('.hero-copy > p')).toHaveCSS('font-size', desktop ? '15px' : '11px');
   await expect(page.locator('.showcase-frame.active img').first()).toBeVisible();
   await expect.poll(() => page.locator('.showcase-frame.active img').evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await expect(page.getByRole('button', { name: '显示第 2 组示例图片' })).toHaveAttribute('aria-pressed', 'true', { timeout: 8000 });
@@ -136,6 +138,8 @@ test('register, create an album, upload images, filter, edit, favorite and delet
   const name = '创作者-' + info.project.name;
   await page.goto('/register');
   await page.getByLabel('你的名字', { exact: true }).fill(name);
+  const bodyFontSize = info.project.name === 'desktop' ? '14px' : '11px';
+  await expect(page.getByLabel('邮箱地址', { exact: true })).toHaveCSS('font-size', bodyFontSize);
   await page.getByLabel('邮箱地址', { exact: true }).fill(info.project.name + '-' + Date.now() + '@example.test');
   await page.getByLabel('密码', { exact: true }).fill(PASSWORD);
   await completeAuthentication(page, '创建我的小岛');
@@ -145,6 +149,7 @@ test('register, create an album, upload images, filter, edit, favorite and delet
   await expect(announcement).toBeVisible();
   await page.getByRole('button', { name: '关闭公告' }).click();
   await expect(announcement).toHaveCount(0);
+  await expect(page.locator('.nav-item.active')).toHaveCSS('font-size', bodyFontSize);
   await page.reload();
   await expect(page.getByRole('heading', { name: '我的图片', exact: true })).toBeVisible();
   await expect(announcement).toHaveCount(0);
@@ -248,6 +253,7 @@ test('administrator approves free expansion, adjusts quota, checks storage and p
   expect((await (await request.get('/api/auth/me')).json()).user.quotaBytes).toBe(3 * 1024 ** 3);
   await navigate(page, '用户管理', true);
   await page.getByLabel('搜索用户').fill(name);
+  await expect(page.getByRole('table')).toHaveCSS('font-size', info.project.name === 'desktop' ? '14px' : '10px');
   await page.getByRole('button', { name: '管理用户 ' + name }).click();
   await page.getByLabel('存储总配额').fill('4');
   await page.getByLabel('额度标签').fill('摄影创作额度');

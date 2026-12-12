@@ -6,6 +6,7 @@ import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -46,6 +47,36 @@ class ApiClientTest {
             assertEquals("Bearer yy_app_test", request.getHeader("Authorization"))
             assertNull(request.getHeader("Cookie"))
             assertEquals(user, store.value!!.user)
+        }
+    }
+    @Test fun createsS3CredentialsWithTheAppSessionAndFormatsTwikooConfig() = runBlocking {
+        MockWebServer().use { server ->
+            val current = state(server)
+            val store = MemorySessionStore(current)
+            val client = ApiClient(store)
+            val configResponse = jsonOf(
+                "connection" to jsonOf("endpoint" to "https://images.example.com/s3", "region" to "us-east-1", "forcePathStyle" to true),
+                "credential" to jsonOf("bucket" to "yy-fixture", "accessKeyId" to "fixture-access"),
+                "secretAccessKey" to "fixture-signing-key",
+            )
+            server.enqueue(MockResponse().setResponseCode(201).setBody(configResponse.toString()))
+            val config = client.createS3UploadConfig("博客评论")
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/account/s3-credentials", request.path)
+            assertEquals("Bearer yy_app_test", request.getHeader("Authorization"))
+            assertNull(request.getHeader("Cookie"))
+            assertEquals("博客评论", JSONObject(request.body.readUtf8()).getString("name"))
+            assertEquals("""
+                IMAGE_CDN=s3
+                S3_ENDPOINT=https://images.example.com/s3
+                S3_BUCKET=yy-fixture
+                S3_REGION=us-east-1
+                S3_ACCESS_KEY_ID=fixture-access
+                S3_SECRET_ACCESS_KEY=fixture-signing-key
+                S3_FORCE_PATH_STYLE=true
+            """.trimIndent(), config)
+            assertEquals(current, store.value)
         }
     }
     @Test fun renewalRotatesStoredTokenBeforeAuthenticatedRequest() = runBlocking {

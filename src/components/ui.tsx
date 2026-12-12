@@ -19,8 +19,8 @@ export function Dialog({ open, onClose, title, subtitle, children, wide = false 
     <div className="dialog-content"><div className="dialog-heading"><div><h2 id={id}>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button type="button" className="icon-button" aria-label="关闭对话框" onClick={onClose}><X size={17} /></button></div>{children}</div>
   </dialog>;
 }
-export function Confirm({ open, onClose, onConfirm, title, children, busy }: { open: boolean; onClose: () => void; onConfirm: () => void; title: string; children: ReactNode; busy: boolean }) {
-  return <Dialog open={open} onClose={busy ? () => {} : onClose} title={title}><div className="confirm-message">{children}</div><div className="dialog-actions"><Button disabled={busy} onClick={onClose}>取消</Button><Button variant="danger" busy={busy} onClick={onConfirm}>确认删除</Button></div></Dialog>;
+export function Confirm({ open, onClose, onConfirm, title, children, busy, confirmLabel = '确认删除' }: { open: boolean; onClose: () => void; onConfirm: () => void; title: string; children: ReactNode; busy: boolean; confirmLabel?: string }) {
+  return <Dialog open={open} onClose={busy ? () => {} : onClose} title={title}><div className="confirm-message">{children}</div><div className="dialog-actions"><Button disabled={busy} onClick={onClose}>取消</Button><Button variant="danger" busy={busy} onClick={onConfirm}>{confirmLabel}</Button></div></Dialog>;
 }
 export function Switch({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }) {
   return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className={'switch ' + (checked ? 'on' : '')} onClick={() => onChange(!checked)}><span /></button>;

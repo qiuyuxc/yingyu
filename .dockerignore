@@ -3,12 +3,14 @@ dist
 dist-server
 .git
 .github
+android
 .env
 .env.*
 !.env.example
 data
 backups
 artifacts
+releases
 test-results
 playwright-report
 *.log

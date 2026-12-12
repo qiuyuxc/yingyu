@@ -49,6 +49,7 @@ test('confirming the new mailbox keeps account resources, rotates the current se
   const { f, smtp, user, begin, confirm } = await setup(t);
   const otherSession = f.session(user);
   const apiToken = (await (await f.json('/api/account/tokens', 'POST', { name: 'old-token' }, user.cookie)).json()).token;
+  assert.equal((await f.json('/api/account/s3-credentials', 'POST', { name: '评论' }, user.cookie)).status, 201);
   const image = (await (await f.upload(user.cookie)).json()).image;
   const before = (await (await f.request('/api/auth/me', { headers: { Cookie: user.cookie } })).json()).user;
   await f.json('/api/auth/forgot-password', 'POST', { email: user.email });
@@ -68,6 +69,7 @@ test('confirming the new mailbox keeps account resources, rotates the current se
   assert.equal((await f.request('/api/auth/me', { headers: { Cookie: cookie } })).status, 200);
   for (const old of [user.cookie, otherSession]) assert.equal((await f.request('/api/auth/me', { headers: { Cookie: old } })).status, 401);
   assert.equal((await f.request('/api/images', { headers: { Authorization: 'Bearer ' + apiToken } })).status, 401);
+  assert.deepEqual((await (await f.request('/api/account/s3-credentials', { headers: { Cookie: cookie } })).json()).credentials, []);
   assert.equal((await f.json('/api/auth/reset-password', 'POST', { token: resetToken, password: 'unused-new-password' })).status, 400);
   assert.equal((await confirm(pending.requestId, code, cookie)).status, 400);
   assert.equal((await f.json('/api/auth/login', 'POST', { email: user.email, password: TEST_PASSWORD })).status, 401);

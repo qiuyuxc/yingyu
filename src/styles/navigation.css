@@ -38,10 +38,68 @@
 .tour-task { display: flex; align-items: center; gap: 8px; margin-top: 18px; color: var(--accent); font-size: 10px; }
 .tour-task-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
 .tour-actions > small { color: var(--faint); font-size: 9px; }
+.sidebar-scroll { display: contents; }
 @media (max-width: 760px) {
-  .sidebar:not(.expanded) { visibility: hidden; }
-  .sidebar { overscroll-behavior: contain; transition: transform .22s, visibility .22s; }
+  /* Slide the surface and scroll its contents independently. */
+  .workspace-body {
+    position: relative;
+    z-index: 0;
+    isolation: isolate;
+  }
+  .sidebar {
+    top: 10px;
+    bottom: 10px;
+    left: 10px;
+    width: 205px;
+    padding: 0;
+    overflow: hidden;
+    isolation: isolate;
+    contain: paint;
+    will-change: transform;
+    visibility: hidden;
+    transform: translate3d(calc(-100% - 24px), 0, 0);
+    transition: transform .22s var(--ease-out), visibility 0s .22s;
+  }
+  @supports (height: 100dvh) {
+    .sidebar { bottom: auto; height: calc(100dvh - 20px); }
+  }
+  :root .sidebar.glass {
+    background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .sidebar.expanded { visibility: visible; transform: translate3d(0, 0, 0); transition-delay: 0s; }
+  .sidebar-scroll {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: 26px 12px 14px;
+    background: inherit;
+    border-radius: inherit;
+    overflow: hidden auto;
+    overscroll-behavior: none;
+    touch-action: pan-y pinch-zoom;
+  }
+  .sidebar-scroll > * { flex-shrink: 0; }
+  .sidebar-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    will-change: opacity;
+    pointer-events: none;
+    touch-action: none;
+    opacity: 0;
+    background: #0004;
+    border: 0;
+    transition: opacity .22s;
+  }
+  .sidebar-scrim.visible { opacity: 1; pointer-events: auto; }
   .topbar-actions { gap: 5px; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .sidebar, .sidebar-scrim { transition: none; }
 }
 @media (max-width: 420px) {
   .topbar-left > span:first-of-type, .topbar-left > .breadcrumb-separator { display: none; }

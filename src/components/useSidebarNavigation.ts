@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export function useSidebarNavigation(open: boolean, setOpen: (open: boolean) => void) {
   const root = useRef<HTMLDivElement>(null);
@@ -60,12 +60,16 @@ export function useSidebarNavigation(open: boolean, setOpen: (open: boolean) => 
     };
   }, [mobile, open, setOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mobile || !open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    if (!document.querySelector('dialog[open]')) sidebar.current?.querySelector<HTMLElement>('button, a')?.focus();
+    const viewport = document.documentElement.style;
+    const body = document.body.style;
+    const viewportOverflow = viewport.overflow;
+    const bodyOverflow = body.overflow;
+    viewport.overflow = 'hidden';
+    body.overflow = 'hidden';
+    if (!document.querySelector('dialog[open]')) sidebar.current?.querySelector<HTMLElement>('button, a')?.focus({ preventScroll: true });
     const keydown = (event: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape') { event.preventDefault(); setOpen(false); }
@@ -78,7 +82,8 @@ export function useSidebarNavigation(open: boolean, setOpen: (open: boolean) => 
     };
     document.addEventListener('keydown', keydown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      viewport.overflow = viewportOverflow;
+      body.overflow = bodyOverflow;
       document.removeEventListener('keydown', keydown);
       if (previousFocus?.isConnected && !previousFocus.closest('[inert]')) previousFocus.focus({ preventScroll: true });
     };

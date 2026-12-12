@@ -77,7 +77,3 @@
 .palette-option.blue i:nth-child(1) { background: #edf2fc; }
 .palette-option.blue i:nth-child(2) { background: #abc5eb; }
 .palette-option.blue i:nth-child(3) { background: #476eac; }
-
-@media (max-width: 760px) {
-  :root[data-palette] .sidebar { background: var(--panel); }
-}
