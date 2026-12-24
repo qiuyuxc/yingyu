@@ -2,10 +2,41 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { GiB, MiB, type SiteSettings, type User } from '../shared/types.js';
+import { GiB, MiB, telegramUploadLimit, type SiteSettings, type User } from '../shared/types.js';
 
 export const now = () => new Date().toISOString();
 export type Row = Record<string, any>;
+
+const storageColumns = `(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('local','s3','r2','webdav','telegram')),
+  config TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+)`;
+
+function migrateStorage(db: DatabaseSync) {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='storage_providers'").get();
+  if (!table || String(table.sql).includes("'telegram'")) return;
+  // SQLite requires rebuilding the table to extend the kind constraint. Keep
+  // the original table name on all referencing image and avatar records.
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    transaction(db, () => {
+      db.exec(`
+        CREATE TABLE storage_next ${storageColumns};
+        INSERT INTO storage_next SELECT id,name,kind,config,active,created_at FROM storage_providers;
+        DROP TABLE storage_providers;
+        ALTER TABLE storage_next RENAME TO storage_providers;
+        CREATE UNIQUE INDEX one_active_storage ON storage_providers(active) WHERE active = 1;
+      `);
+      if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('存储升级时发现无效的关联记录');
+    });
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
 
 export function openDatabase(dataDir: string) {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -14,6 +45,9 @@ export function openDatabase(dataDir: string) {
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
+  `);
+  migrateStorage(db);
+  db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT UNIQUE NOT NULL COLLATE NOCASE,
@@ -51,15 +85,14 @@ export function openDatabase(dataDir: string) {
       last_used_at TEXT
     );
     CREATE INDEX IF NOT EXISTS s3_credentials_owner ON s3_credentials(user_id);
-    CREATE TABLE IF NOT EXISTS storage_providers (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK(kind IN ('local','s3','r2','webdav')),
-      config TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS storage_providers ${storageColumns};
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_storage ON storage_providers(active) WHERE active = 1;
+    CREATE TABLE IF NOT EXISTS telegram_objects (
+      storage_id TEXT NOT NULL REFERENCES storage_providers(id) ON DELETE CASCADE,
+      object_key TEXT NOT NULL,
+      metadata TEXT NOT NULL,
+      PRIMARY KEY(storage_id,object_key)
+    );
     CREATE TABLE IF NOT EXISTS albums (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -107,6 +140,29 @@ export function openDatabase(dataDir: string) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_pending_request ON quota_requests(user_id) WHERE status = 'pending';
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS protection_config (id INTEGER PRIMARY KEY CHECK(id=1), config TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS captcha_uses (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS captcha_uses_expiry ON captcha_uses(expires);
+    CREATE TABLE IF NOT EXISTS feedback (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id),
+      receipt_hash TEXT UNIQUE,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('open','answered','closed')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      CHECK((user_id IS NULL) <> (receipt_hash IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS feedback_owner ON feedback(user_id,updated_at);
+    CREATE INDEX IF NOT EXISTS feedback_status ON feedback(status,updated_at);
+    CREATE TABLE IF NOT EXISTS feedback_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      feedback_id TEXT NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+      staff INTEGER NOT NULL CHECK(staff IN (0,1)),
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS feedback_thread ON feedback_messages(feedback_id,id);
     CREATE TABLE IF NOT EXISTS announcements (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('draft','published')),
@@ -197,7 +253,7 @@ export function openDatabase(dataDir: string) {
         .run('legacy-announcement', legacy.loginAnnouncementTitle?.trim() || '站点公告', legacy.loginAnnouncementContent, legacy.loginAnnouncementEnabled ? 'published' : 'draft', legacy.loginAnnouncementEnabled ? 1 : 0, time, time, legacy.loginAnnouncementEnabled ? time : null);
     }
     db.prepare("DELETE FROM settings WHERE key IN ('loginAnnouncementEnabled','loginAnnouncementTitle','loginAnnouncementContent')").run();
-    db.exec('PRAGMA user_version = 8');
+    db.exec('PRAGMA user_version = 9');
   });
   db.prepare("INSERT OR IGNORE INTO storage_providers(id,name,kind,config,active,created_at) VALUES('local','本地存储','local','{}',1,?)").run(now());
   return db;
@@ -219,6 +275,13 @@ export function transaction<T>(db: DB, fn: () => T): T {
 
 export function getSettings(db: DB): SiteSettings {
   return Object.fromEntries((db.prepare('SELECT key,value FROM settings').all() as Row[]).map(row => [row.key, JSON.parse(row.value)])) as unknown as SiteSettings;
+}
+
+export function uploadSettings(db: DB) {
+  const settings = getSettings(db);
+  const storage = db.prepare('SELECT kind FROM storage_providers WHERE active=1').get();
+  if (storage?.kind === 'telegram') settings.maxUploadBytes = Math.min(telegramUploadLimit, settings.maxUploadBytes);
+  return { settings, storageReady: Boolean(storage) };
 }
 
 export function revokeUserAccessKeys(db: DB, userId: string) {

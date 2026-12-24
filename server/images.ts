@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HTTPException } from 'hono/http-exception';
-import type { ImageVisibility } from '../shared/types.js';
+import { telegramUploadLimit, type ImageVisibility } from '../shared/types.js';
 import { audit, now, transaction, type DB, type Row } from './db.js';
 import { inspectImage } from './image.js';
 import type { ObjectStore } from './storage.js';
@@ -43,8 +43,9 @@ export function createImageService(db: DB, storeFor: (storageId: string) => Obje
           return { existing };
         }
       }
-      const provider = db.prepare('SELECT id FROM storage_providers WHERE active=1').get() as { id: string } | undefined;
+      const provider = db.prepare('SELECT id,kind FROM storage_providers WHERE active=1').get() as Row | undefined;
       if (!provider) throw new HTTPException(503, { message: '管理员尚未启用存储' });
+      if (provider.kind === 'telegram' && size > telegramUploadLimit) throw new HTTPException(413, { message: 'Telegram 单张图片不能超过 20 MB' });
       const reserved = db.prepare("UPDATE users SET reserved_bytes=reserved_bytes+? WHERE id=? AND status='active' AND used_bytes+reserved_bytes+?<=quota_bytes").run(size, userId, size);
       if (!reserved.changes) throw new HTTPException(409, { message: '剩余配额不足，请先释放空间或申请扩容' });
       const startedAt = now();

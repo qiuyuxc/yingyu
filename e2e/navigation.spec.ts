@@ -213,8 +213,12 @@ test('mobile sidebar stays fully painted while scrolling over photos in light an
   });
   expect(pageScroll).toBeGreaterThan(0);
   const cdp = await context.newCDPSession(page);
-  await swipe(cdp, 8, 230, 140, 2);
   const sidebar = page.locator('#workspace-navigation');
+  const photo = (await page.locator('.image-open').first().boundingBox())!;
+  const midY = photo.y + photo.height / 2;
+  await swipe(cdp, photo.x + photo.width / 2, midY, 140, 2);
+  await expect(sidebar).not.toHaveClass(/expanded/);
+  await swipe(cdp, 8, midY, 140, 2);
   await expect(sidebar).toHaveClass(/expanded/);
   await expect.poll(() => sidebar.evaluate(element => element.getBoundingClientRect().left)).toBe(10);
   const bounds = (await sidebar.boundingBox())!;

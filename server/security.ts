@@ -41,18 +41,24 @@ export function decryptConfig(value: string, key: Buffer) {
   return JSON.parse(Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8'));
 }
 
+export class RateLimitError extends HTTPException {
+  constructor(readonly retryAfter: number) {
+    super(429, { message: `请求过于频繁，请在 ${retryAfter} 秒后重试` });
+  }
+}
+
 export class RateLimiter {
   private buckets = new Map<string, { count: number; until: number }>();
   hit(key: string, limit: number, windowMs: number) {
     const time = Date.now();
     // Bound attacker-controlled keys, including long-running installations.
-    if (this.buckets.size > 10000) {
+    if (this.buckets.size >= 10000 && !this.buckets.has(key)) {
       for (const [k, v] of this.buckets) if (v.until <= time) this.buckets.delete(k);
-      if (this.buckets.size > 10000) throw new HTTPException(429, { message: '请求过多，请稍后再试' });
+      if (this.buckets.size >= 10000) throw new RateLimitError(60);
     }
     const previous = this.buckets.get(key);
     const current = previous && previous.until > time ? previous : { count: 0, until: time + windowMs };
-    if (current.count >= limit) throw new HTTPException(429, { message: '请求过多，请稍后再试' });
+    if (current.count >= limit) throw new RateLimitError(Math.ceil((current.until - time) / 1000));
     current.count++;
     this.buckets.set(key, current);
   }

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Compass, Megaphone, CloudUpload, FolderOpen, Heart, Images, LayoutDashboard, LogOut, Menu, Moon, Mail, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Star, Sun, Users, HardDrive, ClipboardCheck, Image, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Compass, Megaphone, CloudUpload, FolderOpen, Heart, Images, LayoutDashboard, LogOut, Menu, Moon, Mail, MessageSquareText, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Star, Sun, Users, HardDrive, ClipboardCheck, Image, X } from 'lucide-react';
 import { useAuth, useTheme, useToast } from './context';
 import { errorMessage, formatBytes } from './api';
 import { Button, ErrorState, Loading, Logo } from './components/ui';
 import { Home } from './pages/Home';
 import { AuthPage } from './pages/Auth';
+import { AdminProtectionPage } from './pages/AdminProtection';
+import { CaptchaPage } from './pages/CaptchaPage';
+import { FeedbackPage } from './pages/Feedback';
 import { Gallery, AlbumsPage } from './pages/Gallery';
 import { UploadPage } from './pages/Upload';
 import { AccountPage, QuotaPage } from './pages/Account';
@@ -34,15 +37,18 @@ const userLinks = [
   { to: '/app/albums', label: '我的相册', icon: FolderOpen },
   { to: '/app/starred', label: '收藏夹', icon: Star },
   { to: '/app/announcements', label: '公告中心', icon: Megaphone },
+  { to: '/app/feedback', label: '问题反馈', icon: MessageSquareText },
 ];
 const adminLinks = [
   { to: '/admin', label: '站点概览', icon: LayoutDashboard, end: true },
   { to: '/admin/users', label: '用户管理', icon: Users },
   { to: '/admin/requests', label: '扩容申请', icon: ClipboardCheck },
+  { to: '/admin/feedback', label: '反馈管理', icon: MessageSquareText },
   { to: '/admin/storage', label: '存储管理', icon: HardDrive },
   { to: '/admin/images', label: '图片管理', icon: Image },
   { to: '/admin/announcements', label: '公告管理', icon: Megaphone },
   { to: '/admin/settings', label: '站点设置', icon: SlidersHorizontal },
+  { to: '/admin/protection', label: '安全与防刷', icon: ShieldCheck },
   { to: '/admin/mail', label: '邮件设置', icon: Mail },
 ];
 
@@ -104,6 +110,8 @@ export function App() {
     <Route path="/" element={<Home />} />
     <Route path="/login" element={<AuthPage />} />
     <Route path="/register" element={<AuthPage register />} />
+    <Route path="/captcha" element={<CaptchaPage />} />
+    <Route path="/feedback" element={<FeedbackPage key="guest" mode="guest" />} />
     <Route path="/forgot-password" element={<EmailAccountPage key="forgot" mode="forgot" />} />
     <Route path="/reset-password" element={<EmailAccountPage key="reset" mode="reset" />} />
     <Route path="/verify-email" element={<EmailAccountPage key="verify" mode="verify" />} />
@@ -116,6 +124,7 @@ export function App() {
       <Route path="/app/quota" element={<QuotaPage />} />
       <Route path="/app/settings" element={<AccountPage />} />
       <Route path="/app/announcements" element={<AnnouncementsPage />} />
+      <Route path="/app/feedback" element={<FeedbackPage mode="account" />} />
     </Route></Route>
     <Route element={<Guard admin />}><Route element={<Shell key="admin" admin />}>
       <Route path="/admin" element={<AdminOverviewPage />} />
@@ -126,6 +135,8 @@ export function App() {
       <Route path="/admin/settings" element={<AdminSettingsPage />} />
       <Route path="/admin/announcements" element={<AdminAnnouncementsPage />} />
       <Route path="/admin/mail" element={<AdminMailPage />} />
+      <Route path="/admin/feedback" element={<FeedbackPage mode="admin" />} />
+      <Route path="/admin/protection" element={<AdminProtectionPage />} />
     </Route></Route>
     <Route path="*" element={<NotFound />} />
   </Routes>}{user && !loading && !error && /^\/(app|admin)(\/|$)/.test(location.pathname) && <PostLoginAnnouncement key={user.id} userId={user.id} />}</>;

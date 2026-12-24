@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
                                     "admin-quota" -> QuotaScreen(vm, admin = true)
                                     "quota" -> QuotaScreen(vm)
                                     "announcements" -> AnnouncementsScreen(vm)
+                                    "feedback" -> FeedbackScreen(vm)
                                     "account" -> AccountScreen(vm)
                                     "password" -> PasswordScreen(vm)
                                     "email" -> EmailScreen(vm)

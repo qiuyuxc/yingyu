@@ -4,8 +4,7 @@ import { MiB, type AvatarLibrary } from '../shared/types.js';
 import type { AppConfig } from './config.js';
 import { audit, now, transaction, userView, type DB, type Row } from './db.js';
 import { inspectImage } from './image.js';
-import { decryptConfig } from './security.js';
-import { createStore } from './storage.js';
+import { providerStore } from './storage.js';
 
 export const AVATAR_LIMIT = 5 * MiB;
 const DAY = 86400_000;
@@ -15,7 +14,7 @@ export function createAvatarService(db: DB, config: AppConfig) {
   const store = (id: string) => {
     const provider = db.prepare('SELECT * FROM storage_providers WHERE id=?').get(id) as Row;
     if (!provider) throw new Error('头像存储配置不存在');
-    return createStore(provider.kind, decryptConfig(provider.config, config.encryptionKey), config.dataDir);
+    return providerStore(db, config, provider);
   };
   const snapshot = (userId: string): AvatarLibrary => {
     const user = userRow(userId);

@@ -1,0 +1,41 @@
+.guest-feedback { width: min(640px, calc(100% - 36px)); margin: clamp(24px, 8vh, 74px) auto; }
+.feedback-panel { max-width: 920px; overflow-wrap: anywhere; }
+.feedback-toolbar, .feedback-heading, .feedback-actions, .feedback-messages article > div, .feedback-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.feedback-toolbar { justify-content: space-between; margin-bottom: 18px; }
+.feedback-toolbar select { width: auto; }
+.feedback-heading { min-width: 0; }
+.feedback-heading h2 { font-size: 1.2em; }
+.feedback-switch { margin-top: 18px; width: fit-content; color: var(--accent); }
+.feedback-panel .form-error { margin-top: 14px; }
+.feedback-list, .feedback-messages { display: grid; gap: 10px; }
+.feedback-list button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 16px;
+  text-align: left;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.feedback-list button:hover { background: var(--accent-soft); }
+.feedback-list button > span:first-child { flex: 1; min-width: 0; }
+.feedback-list small { display: block; color: var(--muted); margin-top: 5px; }
+.feedback-messages article { border-radius: 12px; padding: 15px 17px; background: var(--bg); }
+.feedback-messages article.staff { background: var(--accent-soft); }
+.feedback-messages article > div { justify-content: space-between; }
+.feedback-messages time { color: var(--muted); font-size: .85em; }
+.feedback-messages p { margin-top: 6px; white-space: pre-wrap; }
+.feedback-messages + form { margin-top: 20px; }
+@media (max-width: 640px) {
+  .feedback-panel { padding: 16px; }
+  .feedback-list button, .feedback-messages article { padding: 13px; }
+  .feedback-panel .connection-endpoint { grid-template-columns: minmax(0, 1fr); }
+  .feedback-panel .connection-endpoint button { justify-self: start; }
+}

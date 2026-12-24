@@ -5,9 +5,11 @@ import type { User } from '../../shared/types';
 import { api, ApiError, errorMessage } from '../api';
 import { useAuth } from '../context';
 import { Button, Logo } from '../components/ui';
+import { useCaptcha } from '../components/Captcha';
 
 export function AuthPage({ register = false }: { register?: boolean }) {
-  const { user, site, setUser } = useAuth();
+  const { user, site, setUser, refreshSite } = useAuth();
+  const captcha = useCaptcha(register ? 'register' : 'login');
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -21,9 +23,11 @@ export function AuthPage({ register = false }: { register?: boolean }) {
   if (user) return <Navigate to={destination} replace />;
   const available = site!.initialized && (!register || site!.settings.registrationOpen);
   const submit = async (event: FormEvent) => {
-    event.preventDefault(); setError(''); setBusy(true);
+    event.preventDefault();
+    if (busy || !captcha.ready) return;
+    setError(''); setBusy(true);
     try {
-      const result = await api<{ user?: User; verificationRequired?: boolean; email?: string; delivered?: boolean }>('/api/auth/' + (register ? 'register' : 'login'), { method: 'POST', body: { email, password, ...(register ? { name } : {}) } });
+      const result = await api<{ user?: User; verificationRequired?: boolean; email?: string; delivered?: boolean }>('/api/auth/' + (register ? 'register' : 'login'), { method: 'POST', body: { email, password, captcha: captcha.proof, ...(register ? { name } : {}) } });
       if (result.verificationRequired) {
         if(result.delivered)try{sessionStorage.setItem('verification-sent:'+(result.email||email),String(Date.now()));}catch{}
         navigate('/verify-email?' + new URLSearchParams({ email: result.email || email, delivered: String(result.delivered) }));
@@ -31,6 +35,8 @@ export function AuthPage({ register = false }: { register?: boolean }) {
       else if (result.user) setUser(result.user);
     }
     catch (err) {
+      captcha.reset();
+      if (err instanceof ApiError && err.status === 403) void refreshSite().catch(() => {});
       if (err instanceof ApiError && err.details?.verificationRequired) navigate('/verify-email?' + new URLSearchParams({ email }));
       else setError(errorMessage(err));
     } finally { setBusy(false); }
@@ -41,7 +47,12 @@ export function AuthPage({ register = false }: { register?: boolean }) {
       {register && <label>你的名字<input required maxLength={40} value={name} onChange={event => setName(event.target.value)} placeholder="怎么称呼你？" autoComplete="nickname" /></label>}
       <label>邮箱地址<input type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" /></label>
       <label>密码<div className="password-field"><input type={visible ? 'text' : 'password'} required minLength={register ? 10 : 1} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} placeholder={register ? '至少 10 个字符' : '输入你的密码'} autoComplete={register ? 'new-password' : 'current-password'} /><button className="icon-button" type="button" aria-label={visible ? '隐藏密码' : '显示密码'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
+      {captcha.field}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <Button variant="primary" busy={busy} className="full-width" type="submit">{register ? '创建我的小岛' : '登录我的空间'}<ArrowRight size={14} /></Button>
-    </form>}<p className="auth-footnote">{register ? '免费使用，无需绑定支付。' : site?.email?.passwordReset ? <Link to="/forgot-password">忘记密码？通过邮箱找回</Link> : '忘记密码？请联系站点管理员。'}</p></section></div></div>;
+      <Button variant="primary" busy={busy} disabled={!captcha.ready} className="full-width" type="submit">{register ? '创建我的小岛' : '登录我的空间'}<ArrowRight size={14} /></Button>
+    </form>}
+    <p className="auth-footnote">
+      {!register && site?.email?.passwordReset && <><Link to="/forgot-password">忘记密码？通过邮箱找回</Link> · </>}
+      <Link to="/feedback">遇到问题？提交反馈</Link>
+    </p></section></div></div>;
 }

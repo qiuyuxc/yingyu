@@ -1,14 +1,18 @@
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import type { Context } from 'hono';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { createApp } from './app.js';
 import { createAvatarService } from './avatars.js';
+import { createProtectionService } from './protection.js';
 
 const config=loadConfig();
 const db=openDatabase(config.dataDir);
-const app=createApp(db,config);
+const protection = createProtectionService(db, config);
+const app=createApp(db,config,protection);
 const avatarMaintenance=createAvatarService(db,config);
 let sweeping:Promise<void>|undefined;
 let stopping=false;
@@ -19,14 +23,39 @@ function sweepAvatars() {
 const avatarTimer=setInterval(sweepAvatars,60_000);
 avatarTimer.unref();sweepAvatars();
 if (existsSync('./dist/index.html')) {
-  app.use('*',async(c,next)=>{
-    if (!c.req.path.startsWith('/api/') && !c.req.path.startsWith('/i/') && !c.req.path.startsWith('/a/')) c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
-    await next();
-  });
+  const template = readFileSync('./dist/index.html', 'utf8');
+  function servePage(c: Context) {
+    const captcha = c.req.path === '/captcha' ? protection.adminSettings().captcha : protection.publicCaptcha();
+    let scripts = "'self'";
+    let connections = "'self'";
+    let frames = "'self'";
+    let styles = "'self' 'unsafe-inline'";
+    let html = template;
+    if (captcha?.provider === 'cap' && captcha.endpoint) {
+      const nonce = randomBytes(18).toString('base64');
+      scripts += ` 'nonce-${nonce}' 'wasm-unsafe-eval'`;
+      connections += ` ${new URL(captcha.endpoint).origin}`;
+      html = html.replace('<script type="module"', `<script nonce="${nonce}" type="module"`);
+    } else if (captcha?.provider === 'geetest') {
+      const sources = ' https://*.geetest.com https://*.geevisit.com';
+      scripts += sources;
+      connections += sources;
+      frames += sources;
+      styles += sources;
+    }
+    c.header('Content-Security-Policy', [
+      "default-src 'self'", `script-src ${scripts}`, `style-src ${styles}`, "img-src 'self' blob: data: https:",
+      "font-src 'self'", `connect-src ${connections}`, `frame-src ${frames}`, "worker-src 'self' blob:",
+      "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'",
+    ].join('; '));
+    c.header('Cache-Control', 'no-store');
+    return c.html(html);
+  }
+  app.on('GET', ['/', '/index.html'], servePage);
   app.use('*',serveStatic({ root:'./dist' }));
-  app.get('*',async(c,next)=>{
+  app.get('*',c=>{
     if (c.req.path.startsWith('/api/') || c.req.path.startsWith('/i/') || c.req.path.startsWith('/a/')) return c.json({ error:'接口不存在' },404);
-    return serveStatic({ path:'./dist/index.html' })(c,next);
+    return servePage(c);
   });
 }
 const port=Number(process.env.PORT||8787);

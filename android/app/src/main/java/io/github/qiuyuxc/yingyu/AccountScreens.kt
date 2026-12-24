@@ -71,8 +71,12 @@ import top.yukonga.miuix.kmp.basic.Text
                 Hint("外观、提醒与帮助")
             }
         }
-        if (user.isAdmin) GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(8.dp), spacing = 0.dp) {
-            SettingsRow("space", "管理工作台", "图片管理与扩容审核") { vm.navigate("admin") }
+        GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(8.dp), spacing = 0.dp) {
+            SettingsRow("help", "问题反馈", "联系站点管理员与查看回复") { vm.navigate("feedback") }
+            if (user.isAdmin) {
+                Divider(Modifier.padding(horizontal = 8.dp))
+                SettingsRow("space", "管理工作台", "图片管理与扩容审核") { vm.navigate("admin") }
+            }
         }
     }
 }

@@ -8,6 +8,8 @@ Kotlin + Jetpack Compose + Miuix 原生客户端。支持 Android 8.0（API 26�
 
 ## 使用
 
+站点启用人机验证后，登录、注册和反馈会根据站点配置弹出验证页，完成后自动返回原表单提交。登录前可通过「遇到问题？提交反馈」打开访客反馈页，凭查询码查看回复。登录后在「我的 → 问题反馈」提交问题、查看管理员回复或补充说明。
+
 先将站点后端更新到包含本目录的版本并重启。首次打开 App，填写站点的 **HTTPS 根地址**（例如 `https://images.example.com`），使用原有账号登录或注册。支持自建站点；不内置服务器地址、账号或密钥。
 
 本地联调可在仓库根目录运行 `npm run build`，然后运行 `npm run preview:local`。它会启动后台测试服务，打印局域网地址和测试账号文件位置，并准备示例图片、相册及待审核的扩容申请。数据独立保存在 `data/local-app-preview/`。使用 `npm run preview:local -- status` 查看状态，`npm run preview:local -- stop` 停止服务；再次启动保留测试数据。可用 `PREVIEW_PUBLIC_URL` 和 `PREVIEW_PORT` 指定地址与端口，填写的地址应能从手机访问。
@@ -74,7 +76,7 @@ App 不使用浏览器 Cookie；独立 Bearer 会话有效期 30 天，到期前
 
 | 路径 | 方法 | 用途 |
 | --- | --- | --- |
-| `/api/mobile/v1/capabilities` | GET | 协议版本和 App 管理功能范围 |
+| `/api/mobile/v1/capabilities` | GET | 协议版本、App 管理功能范围和已启用的人机验证场景 |
 | `/api/mobile/v1/auth/login` | POST | 邮箱、密码登录 |
 | `/api/mobile/v1/auth/register` | POST | 注册；需要邮箱验证时暂不签发会话 |
 | `/api/mobile/v1/auth/verify-email` | POST | 验证六位验证码并签发会话 |
@@ -85,6 +87,8 @@ App 不使用浏览器 Cookie；独立 Bearer 会话有效期 30 天，到期前
 | `/api/mobile/v1/auth/logout` | POST | 撤销当前 App 会话 |
 
 成功登录/注册/验证返回 `{ user, session: { accessToken, tokenType: "Bearer", expiresAt } }`；需验证邮箱时返回 `{ verificationRequired: true, email, delivered }`。密码和邮箱变更也会返回新 `session`，客户端替换旧令牌。已过期的会话需要重新登录。
+
+v0.4.0 起，若 `capabilities` 返回的 `captcha.actions` 包含当前操作（`login`、`register` 或 `feedback`），App 会打开本站的 `/captcha?action=操作名`，再将一次性验证结果放入原请求的 `captcha` 字段。账号反馈通过 `GET /api/account/feedback?page=1` 分页查询，通过 `POST /api/account/feedback` 提交。读取详情使用 `GET /api/account/feedback/:id`，追问使用 `POST /api/account/feedback/:id/replies`，同时提交 `content` 和最新消息的 `lastMessageId`。
 
 图片、相册、账户、配额和公告继续使用现有 `/api/...` 接口，发送 `Authorization: Bearer <accessToken>`。管理员 App 会话仅可访问：
 

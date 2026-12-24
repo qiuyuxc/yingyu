@@ -72,5 +72,6 @@ export function EmailAccountPage({ mode }: { mode: 'forgot' | 'reset' | 'verify'
       {mode==='verify'&&token&&<Link to="/verify-email">重新获取验证码</Link>}
     </form>}
     {!done&&<Link to="/login" className="back-link">返回登录</Link>}
+    {!done && <Link to="/feedback" className="back-link">遇到问题？提交反馈</Link>}
   </section></div>;
 }

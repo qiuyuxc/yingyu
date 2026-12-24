@@ -64,7 +64,20 @@ export function Gallery({ starred = false }: { starred?: boolean }) {
   };
   const title = starred ? '收藏夹' : albumId ? album?.name || '相册图片' : '我的图片';
   return <>{!starred && !albumId && <SiteAnnouncement />}{albumId && <Link to="/app/albums" className="back-link"><ArrowLeft size={12} />返回相册</Link>}<PageHeading title={title} action={<Link to="/app/upload" className="button primary"><CloudUpload size={15} />上传图片<ArrowRight size={13} /></Link>} />
-    {!starred && !albumId && <div className="library-stats"><div><span className="stat-icon mint"><Images size={18} /></span><span><small>已上传图片</small><strong>{user!.imageCount}<em> 张图片</em></strong></span></div><div><span className="stat-icon lilac"><HardDrive size={18} /></span><span><small>已用空间</small><strong>{formatBytes(user!.usedBytes)}<em> / {formatBytes(user!.quotaBytes)}</em></strong></span></div><Link to="/app/quota"><span className="stat-icon peach"><FolderOpen size={18} /></span><span><small>存储配额</small><strong className="stat-link">申请更多空间 <ArrowRight size={13} /></strong></span></Link></div>}
+    {!starred && !albumId && <div className="library-stats">
+      <div className="glass">
+        <span className="stat-icon mint"><Images size={18} /></span>
+        <span><small>已上传图片</small><strong>{user!.imageCount}<em> 张图片</em></strong></span>
+      </div>
+      <div className="glass">
+        <span className="stat-icon lilac"><HardDrive size={18} /></span>
+        <span><small>已用空间</small><strong>{formatBytes(user!.usedBytes)}<em> / {formatBytes(user!.quotaBytes)}</em></strong></span>
+      </div>
+      <Link to="/app/quota" className="glass">
+        <span className="stat-icon peach"><FolderOpen size={18} /></span>
+        <span><small>存储配额</small><strong className="stat-link">申请更多空间 <ArrowRight size={13} /></strong></span>
+      </Link>
+    </div>}
     <section className="library-panel"><div className="library-toolbar"><div className="search-field"><Search size={15} /><input aria-label="搜索图片" placeholder="搜索图片名称…" maxLength={100} value={search} onChange={event => setSearch(event.target.value)} />{search && <button className="icon-button" aria-label="清空搜索" onClick={() => setSearch('')}><X size={12} /></button>}</div><div className="toolbar-controls"><select aria-label="筛选可见性" value={visibility} onChange={event => setVisibility(event.target.value)}><option value="all">所有图片</option><option value="public">公开图片</option><option value="private">私密图片</option></select><select aria-label="图片排序" value={sort} onChange={event => setSort(event.target.value)}><option value="newest">最新上传</option><option value="oldest">最早上传</option><option value="largest">文件最大</option><option value="name">名称排序</option></select><div className="view-toggle segmented"><button aria-label="网格视图" aria-pressed={view === 'grid'} className={view === 'grid' ? 'selected' : ''} onClick={() => setView('grid')}><Grid2X2 size={14} /></button><button aria-label="列表视图" aria-pressed={view === 'list'} className={view === 'list' ? 'selected' : ''} onClick={() => setView('list')}><List size={15} /></button></div></div></div>
     {images.length > 0 && <div className="library-count"><label className="checkbox-label"><input type="checkbox" checked={images.length > 0 && images.every(image => selected.includes(image.id))} onChange={event => setSelected(event.target.checked ? images.map(image => image.id) : [])} />选择本页</label><span>{total} 张图片 <span className="little-dot">·</span> 图片列表</span></div>}
     {selected.length > 0 && <div className="selection-bar glass"><span><Check size={14} />已选择 {selected.length} 张</span><div><Button disabled={busy} onClick={copySelected}><Copy size={13} />复制链接</Button><select aria-label="批量移动到相册" value="" disabled={busy} onChange={event => void moveSelected(event.target.value)}><option value="" disabled>移动到相册</option><option value="none">移出相册</option>{albums.data?.albums.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select><Button variant="danger" disabled={busy} onClick={() => setDeleting(selected)}><Trash2 size={13} />删除</Button><button className="icon-button" aria-label="取消选择" disabled={busy} onClick={() => setSelected([])}><X size={14} /></button></div></div>}

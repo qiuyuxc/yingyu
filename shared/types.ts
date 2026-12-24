@@ -1,7 +1,8 @@
 export const GiB = 1024 ** 3;
 export const MiB = 1024 ** 2;
 export type Role = 'user' | 'admin';
-export type StorageKind = 'local' | 's3' | 'r2' | 'webdav';
+export type StorageKind = 'local' | 's3' | 'r2' | 'webdav' | 'telegram';
+export const telegramUploadLimit = 20 * MiB;
 export const s3StoragePresets = ['aws', 'minio', 'cos', 'backblaze', 'wasabi', 'spaces'] as const;
 export type S3StoragePreset = typeof s3StoragePresets[number];
 export type ImageVisibility = 'public' | 'private';
@@ -64,6 +65,8 @@ export interface HostedImage {
 export interface Album { id: string; name: string; count: number; createdAt: string; coverUrl?: string | null }
 
 export interface StorageConfig {
+  botToken?: string;
+  chatId?: string;
   preset?: S3StoragePreset;
   publicBaseUrl?: string;
   endpoint?: string;
@@ -128,7 +131,57 @@ export interface SiteInfo {
   settings: SiteSettings;
   initialized: boolean;
   storageReady: boolean;
+  captcha?: PublicCaptcha;
   email?: { passwordReset: boolean; verification: boolean };
+}
+
+export const captchaActions = ['login', 'register', 'feedback'] as const;
+export type CaptchaAction = typeof captchaActions[number];
+export interface PublicCaptcha {
+  provider: 'cap' | 'geetest';
+  siteKey: string;
+  endpoint: string;
+  actions: CaptchaAction[];
+}
+
+export type CaptchaProof = string | {
+  lot_number: string;
+  captcha_output: string;
+  pass_token: string;
+  gen_time: string;
+};
+
+export const rateRules = {
+  loginIp: { label: '登录 · 每个 IP', minutes: 15, limit: 20 },
+  loginEmail: { label: '登录 · 每个邮箱', minutes: 15, limit: 10 },
+  registerIp: { label: '注册 · 每个 IP', minutes: 60, limit: 10 },
+  mailIp: { label: '找回密码与重发验证邮件 · 每个 IP', minutes: 60, limit: 10 },
+  mailEmail: { label: '找回密码与重发验证邮件 · 每个邮箱', minutes: 15, limit: 3 },
+  feedbackIp: { label: '提交反馈与追问 · 每个 IP', minutes: 60, limit: 20 },
+  feedbackUser: { label: '提交反馈与追问 · 每个账号', minutes: 60, limit: 10 },
+  uploadUser: { label: '上传图片 · 每个账号', minutes: 1, limit: 120 },
+  avatarUser: { label: '上传头像 · 每个账号', minutes: 60, limit: 30 },
+  readIp: { label: '读取图片与头像 · 每个 IP', minutes: 1, limit: 600 },
+};
+export type RateRule = keyof typeof rateRules;
+export const rateRuleNames = Object.keys(rateRules) as RateRule[];
+export interface ProtectionSettings {
+  limits: Record<RateRule, number>;
+  captcha: PublicCaptcha & { enabled: boolean; hasSecret: boolean };
+}
+
+export const feedbackStatuses = ['open', 'answered', 'closed'] as const;
+export type FeedbackStatus = typeof feedbackStatuses[number];
+export interface FeedbackSummary {
+  id: string;
+  title: string;
+  status: FeedbackStatus;
+  createdAt: string;
+  updatedAt: string;
+  author?: { name: string; email: string } | null;
+}
+export interface FeedbackThread extends FeedbackSummary {
+  messages: { id: number; staff: boolean; content: string; createdAt: string }[];
 }
 
 export interface MailSettings {
@@ -156,6 +209,7 @@ export interface AdminOverview {
   usedBytes: number;
   quotaBytes: number;
   pendingRequests: number;
+  pendingFeedback: number;
   uploadsToday: number;
   dailyUploads: { date: string; count: number; bytes: number }[];
   recentAudit: AuditEntry[];

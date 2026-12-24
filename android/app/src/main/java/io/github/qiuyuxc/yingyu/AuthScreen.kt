@@ -16,9 +16,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +35,8 @@ import top.yukonga.miuix.kmp.basic.Text
     var resetLink by remember { mutableStateOf("") }
     var mode by rememberSaveable { mutableStateOf("login") }
     var formError by remember { mutableStateOf<String?>(null) }
+    var challengeSite by remember(server, mode) { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
     val canSubmit = !vm.working && server.isNotBlank() && when (mode) {
         "register" -> email.isNotBlank() && name.isNotBlank() && password.length >= 10
         "verify-email" -> email.isNotBlank() && code.length == 6
@@ -42,7 +44,7 @@ import top.yukonga.miuix.kmp.basic.Text
         "reset-password" -> resetLink.isNotBlank() && password.length >= 10
         else -> email.isNotBlank() && password.isNotEmpty()
     }
-    val submit: () -> Unit = {
+    fun submitForm(proof: Any? = null) {
         if (canSubmit) {
             formError = null
             vm.work {
@@ -51,6 +53,10 @@ import top.yukonga.miuix.kmp.basic.Text
                     val capabilities = vm.api.publicRequest(base, "/api/mobile/v1/capabilities")
                     require(capabilities.optInt("apiVersion") == 1) { "请先更新站点后端以支持 Android App" }
                     vm.rememberServer(base)
+                    if (proof == null && (mode == "login" || mode == "register") && capabilities.requiresCaptcha(mode)) {
+                        challengeSite = base
+                        return@work
+                    }
                     val body = when (mode) {
                         "register" -> jsonOf("email" to email.trim(), "name" to name.trim(), "password" to password)
                         "verify-email" -> jsonOf("email" to email.trim(), "code" to code)
@@ -63,6 +69,7 @@ import top.yukonga.miuix.kmp.basic.Text
                         }
                         else -> jsonOf("email" to email.trim(), "password" to password)
                     }
+                    if (proof != null) body.put("captcha", proof)
                     try {
                         val result = vm.api.signIn(base, mode, body)
                         when {
@@ -80,6 +87,13 @@ import top.yukonga.miuix.kmp.basic.Text
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { formError = e.message ?: "连接失败，请重试" }
             }
+        }
+    }
+    val submit: () -> Unit = { submitForm() }
+    challengeSite?.let { base ->
+        CaptchaDialog(base, mode, { challengeSite = null }) { proof ->
+            challengeSite = null
+            submitForm(proof)
         }
     }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -160,8 +174,10 @@ import top.yukonga.miuix.kmp.basic.Text
                         }
                     }
                 }
-                Text("图片保存在你选择的站点", modifier = Modifier.fillMaxWidth(), fontSize = AppType.small,
-                    lineHeight = 13.sp, color = LocalColors.current.muted, textAlign = TextAlign.Center)
+                Action("遇到问题？提交反馈", Modifier.fillMaxWidth(), enabled = !vm.working && server.isNotBlank(), compact = true) {
+                    try { uriHandler.openUri(canonicalServer(server, allowLocalHttp = BuildConfig.DEBUG) + "/feedback") }
+                    catch (e: Exception) { formError = e.message ?: "无法打开反馈页" }
+                }
             }
         }
     }

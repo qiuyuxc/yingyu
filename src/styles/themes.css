@@ -1,10 +1,18 @@
-:root { --on-accent: #fff; }
-:root[data-theme=dark] { --on-accent: #18261f; }
+:root {
+  --on-accent: #fff;
+  --stat-shell: color-mix(in srgb, var(--bg) 94%, var(--text));
+  --stat-face: var(--panel);
+}
+:root[data-theme=dark] {
+  --on-accent: #18261f;
+  --stat-shell: color-mix(in srgb, var(--bg) 92%, var(--text));
+  --stat-face: color-mix(in srgb, var(--bg) 98%, var(--text));
+}
 
 :root[data-palette=mono] {
   --bg: #f5f5f5; --text: #2c2c2c; --muted: #6b6b6b; --faint: #888;
   --accent: #343434; --accent-strong: #202020; --accent-soft: #e7e7e7;
-  --glass: rgba(255,255,255,.7); --panel: rgba(255,255,255,.9); --glass-border: rgba(255,255,255,.85);
+  --glass: rgba(255,255,255,.82); --panel: rgba(255,255,255,.9); --glass-border: rgba(255,255,255,.85);
   --input: rgba(250,250,250,.82); --soft-line: rgba(100,100,100,.11); --line: rgba(100,100,100,.2);
   --mint: #e7e7e7; --lilac: #eaeaea; --peach: #e8e8e8; --butter: #e5e5e5;
   --shadow: 0 8px 32px rgba(0,0,0,.04);
@@ -12,7 +20,7 @@
 :root[data-theme=dark][data-palette=mono] {
   --bg: #171717; --text: #dadada; --muted: #a0a0a0; --faint: #7e7e7e;
   --accent: #cacaca; --accent-strong: #e6e6e6; --accent-soft: #343434; --on-accent: #171717;
-  --glass: rgba(32,32,32,.82); --panel: rgba(37,37,37,.94); --glass-border: rgba(255,255,255,.09);
+  --glass: rgba(36,36,36,.88); --panel: rgba(37,37,37,.94); --glass-border: rgba(255,255,255,.09);
   --input: rgba(30,30,30,.78); --soft-line: rgba(190,190,190,.1); --line: rgba(190,190,190,.17);
   --mint: #303030; --lilac: #343434; --peach: #323232; --butter: #303030;
   --shadow: 0 8px 32px rgba(0,0,0,.12);
@@ -43,11 +51,8 @@
 :root[data-palette] :is(.space-section, .admin-quick-panel) {
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent-soft) 65%, transparent), var(--glass));
 }
-:root[data-palette] .visibility-options > button.selected { background: var(--accent-soft); border-color: var(--accent); }
 :root[data-palette] :is(.storage-notice, .request-quota-comparison) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 :root[data-palette] :is(input, textarea, select):focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
-:root[data-palette] .dropzone { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-:root[data-palette] .dropzone.dragging { background: var(--accent-soft); border-color: var(--accent); }
 :root[data-palette] .chart-bar-track > div { background: linear-gradient(0deg, var(--accent), color-mix(in srgb, var(--accent) 40%, var(--bg))); }
 :root[data-palette=mono] :is(.stat-icon, .feature-icon, .visual-spark),
 :root[data-palette=blue] :is(.stat-icon.mint, .feature-icon.color-0, .visual-spark) { color: var(--accent); }
@@ -55,16 +60,14 @@
 :root[data-palette=mono] .ambient span { background: radial-gradient(ellipse, #ccc, transparent 70%); }
 :root[data-palette=blue] .ambient span { background: radial-gradient(ellipse, #c0d4f1, transparent 70%); }
 :root[data-theme=dark][data-palette] .ambient span { opacity: .08; }
-:root[data-palette=mono] .sidebar { background: color-mix(in srgb, var(--bg) 80%, transparent); }
-:root[data-palette=blue] .sidebar { background: color-mix(in srgb, var(--bg) 80%, transparent); }
 
 .page-heading h1 { margin-bottom: 0; }
 .page-heading > .button { margin-top: 0; }
 .sidebar nav { margin-top: 19px; }
 .admin-quick-panel h2 { font-size: 16px; margin-bottom: 18px; }
 .palette-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin: 11px 0 21px; }
-.palette-option { padding: 9px; background: var(--input); color: var(--muted); border: 1px solid var(--line); border-radius: 11px; }
-.palette-option.selected { border-color: var(--accent); color: var(--accent-strong); box-shadow: 0 0 0 1px var(--accent); }
+.palette-option { padding: 10px; background: var(--bg); color: var(--muted); border: 0; border-radius: 11px; }
+.palette-option.selected { background: var(--accent-soft); color: var(--accent-strong); }
 .palette-preview { display: flex; overflow: hidden; height: 30px; border-radius: 6px; margin-bottom: 8px; }
 .palette-preview i { flex: 1; }
 .palette-option > span:last-child { display: flex; justify-content: space-between; align-items: center; gap: 3px; font-size: 10px; }

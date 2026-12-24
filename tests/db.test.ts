@@ -18,6 +18,18 @@ test('a version-one database is migrated without losing an image or changing act
     db.prepare('UPDATE storage_providers SET active=0').run();
     db.prepare("INSERT INTO storage_providers(id,name,kind,config,active,created_at) VALUES('external','External','s3','{}',1,?)").run(createdAt);
   });
+  // Old CHECK constraints require a parent-table rebuild with live image references.
+  db.exec(`
+    PRAGMA foreign_keys=OFF;
+    CREATE TABLE legacy_storage (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('local','s3','r2','webdav')),
+      config TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    );
+    INSERT INTO legacy_storage SELECT * FROM storage_providers;
+    DROP TABLE storage_providers;
+    ALTER TABLE legacy_storage RENAME TO storage_providers;
+    PRAGMA foreign_keys=ON;
+  `);
   db.exec('ALTER TABLE images DROP COLUMN state_changed_at; ALTER TABLE users DROP COLUMN email_verified_at; DROP TABLE email_change_requests; DROP TABLE s3_objects; DROP TABLE s3_credentials; PRAGMA user_version=1');
   db.close();
   db = openDatabase(dataDir);
@@ -25,7 +37,11 @@ test('a version-one database is migrated without losing an image or changing act
   assert.equal(image.name, 'image.png');
   assert.equal(image.state_changed_at, createdAt);
   assert.equal((db.prepare('SELECT id FROM storage_providers WHERE active=1').get() as Row).id, 'external');
-  assert.equal((db.prepare('PRAGMA user_version').get() as Row).user_version, 8);
+  assert.equal((db.prepare('PRAGMA user_version').get() as Row).user_version, 9);
+  db.prepare("INSERT INTO storage_providers(id,name,kind,config,created_at) VALUES('test','Telegram','telegram','{}',?)").run(createdAt);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.throws(() => db.exec("UPDATE storage_providers SET active=1 WHERE id='test'"));
+  assert.throws(() => db.exec("DELETE FROM storage_providers WHERE id='local'"));
   assert.equal(db.prepare('SELECT * FROM email_change_requests').all().length, 0);
   assert.equal(db.prepare('SELECT * FROM s3_objects').all().length, 0);
   assert.equal(db.prepare('SELECT * FROM s3_credentials').all().length, 0);

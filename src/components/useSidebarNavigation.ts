@@ -19,13 +19,15 @@ export function useSidebarNavigation(open: boolean, setOpen: (open: boolean) => 
     const start = (event: TouchEvent) => {
       gesture = null;
       if (event.touches.length !== 1 || document.querySelector('dialog[open]')) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('input, textarea, select, button, a, [contenteditable], [role="slider"], [data-no-swipe]')) return;
+      const touch = event.touches[0];
+      // Browsers can retarget a touch in the page gutter to a nearby thumbnail button.
+      const target = document.elementFromPoint(touch.clientX, touch.clientY);
+      if (!target || !element.contains(target)) return;
+      if (target.closest('input, textarea, select, button, a, [contenteditable], [role="slider"], [data-no-swipe]')) return;
       // Preserve horizontal tables and other independently scrollable controls.
-      for (let node = target; node && node !== element; node = node.parentElement) {
+      for (let node: Element | null = target; node && node !== element; node = node.parentElement) {
         if (node.scrollWidth > node.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return;
       }
-      const touch = event.touches[0];
       gesture = { x: touch.clientX, y: touch.clientY, time: performance.now(), horizontal: false };
     };
     const move = (event: TouchEvent) => {

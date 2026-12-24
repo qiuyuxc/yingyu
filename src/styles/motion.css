@@ -46,12 +46,12 @@
 
 .site-announcement {
   position: relative; isolation: isolate; display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px 10px 15px; margin-bottom: 21px; min-height: 43px;
+  padding: 10px 12px 10px 15px; margin-bottom: var(--card-gap); min-height: 43px;
   color: var(--accent-strong); font-size: 10px; border-radius: 13px;
 }
 .site-announcement::before {
   content: ''; position: absolute; inset: 0; z-index: -1;
-  background: var(--glass); border: 1px solid var(--glass-border); border-radius: inherit;
+  background: var(--glass); border-radius: inherit;
   box-shadow: var(--shadow); backdrop-filter: blur(20px);
 }
 .site-announcement p { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.8; }
@@ -112,8 +112,8 @@
   .switch span { transition: transform .28s var(--ease-spring); }
   .button > svg:last-child { transition: translate .25s var(--ease-out); }
   .image-open img, .showcase-photo img { transition: scale .65s var(--ease-out); }
-  .image-card, .album-card, .storage-card, .feature-icon {
-    transition: translate .3s var(--ease-out), box-shadow .3s, border-color .3s;
+  .image-card, .album-card, .feature-icon {
+    transition: translate .3s var(--ease-out), box-shadow .3s, background-color .2s;
   }
   .chart-bar-track > div { transition: height .6s var(--ease-out); }
   .progress-track > span { transition: width .45s var(--ease-out); }

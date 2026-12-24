@@ -8,11 +8,13 @@ import { isIP } from 'node:net';
 import { z, ZodError } from 'zod';
 import { GiB, MiB, s3StoragePresets, type StorageConfig } from '../shared/types.js';
 import type { AppConfig } from './config.js';
-import { audit, getSettings, insertUser, now, revokeUserAccessKeys, transaction, userView, type DB, type Row } from './db.js';
-import { decryptConfig, encryptConfig, equalSecret, hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from './security.js';
+import { audit, getSettings, insertUser, now, revokeUserAccessKeys, transaction, uploadSettings, userView, type DB, type Row } from './db.js';
+import { decryptConfig, encryptConfig, equalSecret, hashPassword, hashToken, newToken, RateLimiter, RateLimitError, verifyPassword } from './security.js';
+import { createProtectionService, protectionSchema } from './protection.js';
+import { createFeedbackService, feedbackInput, feedbackQuery, feedbackReply, feedbackState } from './feedback.js';
 import { createImageService } from './images.js';
 import { createS3Service } from './s3.js';
-import { createStore, publicObjectUrl, validateStorage } from './storage.js';
+import { providerStore as openProviderStore, publicObjectUrl, validateStorage } from './storage.js';
 import { createQuotaProvisioner, provisionIdempotent } from './quota.js';
 import { createMailService, mailSchema } from './mail.js';
 import { createAvatarService, AVATAR_LIMIT } from './avatars.js';
@@ -27,8 +29,9 @@ const quotaSchema=z.number().int().min(0).max(100*1024*GiB);
 const grantSchema=z.object({ userId:z.string().uuid(),quotaBytes:quotaSchema,tier:z.string().trim().min(1).max(40),reason:z.string().trim().min(1).max(500) });
 const storageSchema=z.object({
   name:nameSchema,
-  kind:z.enum(['local','s3','r2','webdav']),
+  kind:z.enum(['local','s3','r2','webdav','telegram']),
   config:z.object({
+    chatId:z.string().trim().max(64).optional(),botToken:z.string().trim().max(150).optional(),
     preset:z.enum(s3StoragePresets).optional(),
     endpoint:z.string().trim().max(2048).optional(),region:z.string().trim().max(80).optional(),bucket:z.string().trim().max(255).optional(),
     publicBaseUrl:z.string().trim().max(2048).optional(),
@@ -45,9 +48,10 @@ async function json<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer
 
 function ip(c: Context) { try { return getConnInfo(c).remote.address || 'local'; } catch { return 'local'; } }
 
-export function createApp(db: DB, config: AppConfig) {
+export function createApp(db: DB, config: AppConfig, protection = createProtectionService(db, config)) {
   const app=new Hono<Env>();
   const limiter=new RateLimiter();
+  const feedback = createFeedbackService(db);
   const mail=createMailService(db,config);
   const emailChanges=createEmailChangeService(db,config);
   const avatars=createAvatarService(db,config);
@@ -69,6 +73,10 @@ export function createApp(db: DB, config: AppConfig) {
     if (config.production) c.header('Strict-Transport-Security','max-age=31536000');
     if (c.req.path.startsWith('/api/')) c.header('Cache-Control','no-store');
   });
+  const smallRequest = bodyLimit({ maxSize: 64 * 1024, onError: c => c.json({ error: '请求超过大小限制' }, 413) });
+  for (const path of ['/api/auth/*', '/api/mobile/v1/auth/*', '/api/feedback/*', '/api/account/feedback/*', '/api/admin/feedback/*', '/api/admin/protection/*']) {
+    app.use(path, smallRequest);
+  }
   app.use('/api/*',bodyLimit({ maxSize:100*MiB+MiB,onError:c=>c.json({ error:'请求超过大小限制' },413) }));
   app.use('/api/*',async(c,next) => {
     if (!['GET','HEAD','OPTIONS'].includes(c.req.method)) {
@@ -143,10 +151,10 @@ export function createApp(db: DB, config: AppConfig) {
     if (!provider) throw new HTTPException(404, { message:'存储配置不存在' });
     return provider;
   };
-  const providerStore=(provider:Row) => createStore(provider.kind,decryptConfig(provider.config,config.encryptionKey),config.dataDir);
+  const providerStore=(provider:Row) => openProviderStore(db,config,provider);
   const imageService=createImageService(db,id=>providerStore(storageRow(id)));
-  const s3=createS3Service(db,config,imageService,limiter);
-  app.all('/s3/*',c=>s3.handle(c.req.raw));
+  const s3=createS3Service(db,config,imageService,protection.hit);
+  app.all('/s3/*',c=>s3.handle(c.req.raw, requestIp(c)));
   const quotaView=(row:Row) => ({
     id:row.id,userId:row.user_id,userName:row.user_name,userEmail:row.user_email,currentQuota:row.current_quota,
     requestedBytes:row.requested_bytes,reason:row.reason,status:row.status,adminNote:row.admin_note,createdAt:row.created_at,reviewedAt:row.reviewed_at,
@@ -170,11 +178,16 @@ export function createApp(db: DB, config: AppConfig) {
   };
 
   app.get('/api/health',c=>c.json({ ok:true }));
-  app.get('/api/site',c=>{ const email=mail.settings(); return c.json({ settings:getSettings(db),initialized:Boolean(db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get()),storageReady:Boolean(db.prepare('SELECT id FROM storage_providers WHERE active=1').get()),email:{passwordReset:email.enabled&&email.passwordReset,verification:email.enabled&&email.verification} }); });
+  app.get('/api/site',c=>{
+    const email=mail.settings();
+    return c.json({ ...uploadSettings(db), captcha: protection.publicCaptcha(), initialized:Boolean(db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get()),
+      email:{passwordReset:email.enabled&&email.passwordReset,verification:email.enabled&&email.verification} });
+  });
 
   app.on('POST',['/api/auth/forgot-password',mobileAuthPrefix+'forgot-password'],async c=>{
     const input=await json(c,z.object({email:emailSchema}));
-    limiter.hit('forgot:'+requestIp(c),10,3600_000);limiter.hit('forgot-email:'+input.email,3,15*60_000);
+    protection.hit('mailIp', requestIp(c));
+    protection.hit('mailEmail', input.email);
     const smtp=mail.settings();
     if (!smtp.enabled||!smtp.passwordReset) throw new HTTPException(503,{message:'邮件找回密码暂未启用，请联系管理员'});
     const user=db.prepare("SELECT * FROM users WHERE email=? AND status='active'").get(input.email) as Row|undefined;
@@ -183,7 +196,8 @@ export function createApp(db: DB, config: AppConfig) {
   });
   app.on('POST',['/api/auth/resend-verification',mobileAuthPrefix+'resend-verification'],async c=>{
     const input=await json(c,z.object({email:emailSchema}));
-    limiter.hit('resend:'+requestIp(c),10,3600_000);limiter.hit('resend-email:'+input.email,3,15*60_000);
+    protection.hit('mailIp', requestIp(c));
+    protection.hit('mailEmail', input.email);
     if(!mail.settings().enabled) throw new HTTPException(503,{message:'邮件服务暂未启用，请联系管理员'});
     const user=db.prepare("SELECT * FROM users WHERE email=? AND status='active' AND email_verified_at IS NULL").get(input.email) as Row|undefined;
     const previous=user?db.prepare("SELECT sent_at FROM email_tokens WHERE user_id=? AND purpose='verify'").get(user.id) as Row|undefined:undefined;
@@ -227,10 +241,11 @@ export function createApp(db: DB, config: AppConfig) {
   });
 
   app.on('POST',['/api/auth/register',mobileAuthPrefix+'register'],async c => {
-    limiter.hit('register:'+requestIp(c),10,3600_000);
+    protection.hit('registerIp', requestIp(c));
     if (!db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get()) throw new HTTPException(503, { message:'图床尚未初始化，请联系站点管理员' });
     if (!getSettings(db).registrationOpen) throw new HTTPException(403, { message:'管理员已暂停注册' });
-    const input=await json(c,z.object({ email:emailSchema,name:nameSchema,password:passwordSchema }));
+    const input=await json(c,z.object({ email:emailSchema,name:nameSchema,password:passwordSchema, captcha:z.unknown().optional() }));
+    await protection.verify('register', input.captcha);
     const passwordHash=await hashPassword(input.password);
     const verificationRequired=mail.settings().enabled&&mail.settings().verification;
     const row=transaction(db,() => {
@@ -246,9 +261,10 @@ export function createApp(db: DB, config: AppConfig) {
     return c.json({ user:userView(db,row),...issueSession(c,row.id) },201);
   });
   app.on('POST',['/api/auth/login',mobileAuthPrefix+'login'],async c => {
-    limiter.hit('login:'+requestIp(c),20,15*60_000);
-    const input=await json(c,z.object({ email:emailSchema,password:z.string().min(1).max(128) }));
-    limiter.hit('login-email:'+input.email,10,15*60_000);
+    protection.hit('loginIp', requestIp(c));
+    const input=await json(c,z.object({ email:emailSchema,password:z.string().min(1).max(128), captcha:z.unknown().optional() }));
+    await protection.verify('login', input.captcha);
+    protection.hit('loginEmail', input.email);
     let row=db.prepare('SELECT * FROM users WHERE email=?').get(input.email) as Row|undefined;
     dummyPassword??=hashPassword(newToken());
     const valid=await verifyPassword(input.password,row?.password_hash || await dummyPassword);
@@ -283,7 +299,7 @@ export function createApp(db: DB, config: AppConfig) {
     db.prepare('DELETE FROM sessions WHERE token_hash=?').run(c.get('sessionHash'));
     return c.json({ok:true});
   });
-  app.get('/api/mobile/v1/capabilities',c=>c.json({apiVersion:1,sessionDays:mobileSessionDays,admin:['overview','images','quota-requests']}));
+  app.get('/api/mobile/v1/capabilities',c=>c.json({apiVersion:1,sessionDays:mobileSessionDays,admin:['overview','images','quota-requests'],captcha:protection.publicCaptcha()}));
 
   const announcementView = (row: Row) => ({ id: row.id, title: row.title, content: row.content, status: row.status, popup: Boolean(row.popup), revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at, publishedAt: row.published_at });
   const announcementList = (c: Context<Env>, includeDrafts: boolean) => {
@@ -299,7 +315,38 @@ export function createApp(db: DB, config: AppConfig) {
     return c.json({ announcement: row ? announcementView(row) : null });
   });
 
+  const guest = (c: Context) => ({ receipt: c.req.header('X-Feedback-Code')?.trim() || '' });
+  const submitFeedback = async (c: Context<Env>, userId?: string) => {
+    protection.hit('feedbackIp', requestIp(c));
+    if (userId) protection.hit('feedbackUser', userId);
+    const input = await json(c, feedbackInput);
+    await protection.verify('feedback', input.captcha);
+    return c.json(feedback.create(input, userId), 201);
+  };
+  const followUp = async (c: Context<Env>, userId?: string) => {
+    protection.hit('feedbackIp', requestIp(c));
+    if (userId) protection.hit('feedbackUser', userId);
+    const input = await json(c, feedbackReply);
+    await protection.verify('feedback', input.captcha);
+    const reader = userId ? { id: c.req.param('id')!, userId } : guest(c);
+    return c.json(feedback.update(reader, input));
+  };
+  app.post('/api/feedback/guest', c => submitFeedback(c));
+  app.get('/api/feedback/guest', c => {
+    limiter.hit('feedback-lookup:' + requestIp(c), 60, 15 * 60_000);
+    return c.json({ thread: feedback.read(guest(c)) });
+  });
+  app.post('/api/feedback/guest/replies', c => followUp(c));
+
   app.use('/api/account/*',authenticate);
+  app.use('/api/account/feedback/*', async (c, next) => {
+    if (c.get('authKind') === 'token') throw new HTTPException(403, { message: '请登录后查看反馈' });
+    await next();
+  });
+  app.get('/api/account/feedback', c => c.json(feedback.list(feedbackQuery.parse(c.req.query()), c.get('user').id)));
+  app.get('/api/account/feedback/:id', c => c.json({ thread: feedback.read({ id: c.req.param('id'), userId: c.get('user').id }) }));
+  app.post('/api/account/feedback', c => submitFeedback(c, c.get('user').id));
+  app.post('/api/account/feedback/:id/replies', c => followUp(c, c.get('user').id));
   const emailSessionHash = (c: Context<Env>) => {
     if (c.get('authKind') === 'token') throw new HTTPException(403, { message: '请在网页登录后更换邮箱' });
     return c.get('sessionHash');
@@ -337,7 +384,7 @@ export function createApp(db: DB, config: AppConfig) {
     catch(error) { if(error instanceof HTTPException&&error.status===409) return c.json(avatars.snapshot(userId)); throw error; }
   });
   app.post('/api/account/avatars',async c=>{
-    limiter.hit('avatar-upload:'+c.get('user').id,30,3600_000);
+    protection.hit('avatarUser', c.get('user').id);
     const length=Number(c.req.header('Content-Length'));
     if(!Number.isFinite(length)||length<=0) throw new HTTPException(411,{message:'上传需要 Content-Length'});
     if(length>AVATAR_LIMIT+MiB) throw new HTTPException(413,{message:'头像大小不能超过 5 MB'});
@@ -356,6 +403,7 @@ export function createApp(db: DB, config: AppConfig) {
   app.post('/api/account/avatars/:id/select',async c=>c.json(await avatars.select(c.get('user').id,c.req.param('id'))));
   app.delete('/api/account/avatars/:id',async c=>c.json(await avatars.remove(c.get('user').id,c.req.param('id'))));
   const avatarContent=async(c:Context<Env>,own:boolean)=>{
+    protection.hit('readIp', requestIp(c));
     const row=db.prepare("SELECT a.* FROM avatars a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.state IN ('current','history') AND u.status='active'").get(c.req.param('id')||'') as Row|undefined;
     if(!row||(own?row.user_id!==c.get('user').id:row.state!=='current')) throw new HTTPException(404,{message:'头像不存在'});
     try {
@@ -464,8 +512,8 @@ export function createApp(db: DB, config: AppConfig) {
   });
   app.post('/api/images',async c => {
     const user=c.get('user');
-    limiter.hit('upload:'+user.id,120,60_000);
-    const settings=getSettings(db);
+    protection.hit('uploadUser', user.id);
+    const { settings } = uploadSettings(db);
     // Require a bounded request before parsing multipart data.
     const length=Number(c.req.header('Content-Length'));
     if (!Number.isFinite(length) || length<=0) throw new HTTPException(411, { message:'上传需要有效的 Content-Length' });
@@ -493,6 +541,7 @@ export function createApp(db: DB, config: AppConfig) {
   app.delete('/api/images/:id',async c=>{ await imageService.remove(ownedImage(c.req.param('id'),c.get('user')),c.get('user').id);return c.json({ ok:true }); });
 
   app.get('/i/:id',async c => {
+    protection.hit('readIp', requestIp(c));
     const row=db.prepare("SELECT i.*,u.status AS owner_status FROM images i JOIN users u ON u.id=i.user_id WHERE i.id=? AND i.state='ready'").get(c.req.param('id')) as Row|undefined;
     if (!row || row.owner_status!=='active') throw new HTTPException(404, { message:'图片不存在' });
     if (row.visibility==='private') {
@@ -539,6 +588,24 @@ export function createApp(db: DB, config: AppConfig) {
   });
 
   app.use('/api/admin/*',authenticate,admin);
+  app.get('/api/admin/feedback', c => c.json(feedback.list(feedbackQuery.parse(c.req.query()))));
+  app.get('/api/admin/feedback/:id', c => c.json({ thread: feedback.read({ id: c.req.param('id'), adminId: c.get('user').id }) }));
+  app.post('/api/admin/feedback/:id/replies', async c => {
+    const input = await json(c, feedbackReply);
+    return c.json(feedback.update({ id: c.req.param('id'), adminId: c.get('user').id }, input));
+  });
+  app.patch('/api/admin/feedback/:id', async c => {
+    const input = await json(c, feedbackState);
+    return c.json(feedback.update({ id: c.req.param('id'), adminId: c.get('user').id }, input));
+  });
+  app.get('/api/admin/protection', c => c.json(protection.adminSettings()));
+  app.patch('/api/admin/protection', async c => c.json(protection.save(await json(c, protectionSchema), c.get('user').id)));
+  app.post('/api/admin/protection/test', async c => {
+    limiter.hit('captcha-test:' + c.get('user').id, 10, 60_000);
+    const input = await json(c, z.object({ captcha: z.unknown() }));
+    await protection.verify('test', input.captcha);
+    return c.json({ ok: true });
+  });
   app.get('/api/admin/mail',c=>c.json({settings:mail.publicSettings(),logs:db.prepare('SELECT id,recipient,kind,status,error,created_at AS createdAt FROM mail_logs ORDER BY created_at DESC LIMIT 30').all()}));
   app.patch('/api/admin/mail',async c=>{
     const input=await json(c,mailSchema);
@@ -559,11 +626,12 @@ export function createApp(db: DB, config: AppConfig) {
     const images=db.prepare("SELECT COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM images WHERE state='ready'").get() as Row;
     const avatarBytes=(db.prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM avatars WHERE state!='staging'").get() as Row).bytes;
     const pending=db.prepare("SELECT COUNT(*) AS count FROM quota_requests WHERE status='pending'").get() as Row;
+    const pendingFeedback = db.prepare("SELECT COUNT(*) AS count FROM feedback WHERE status='open'").get()!.count;
     const today=new Date().toISOString().slice(0,10);
     const daily=db.prepare("SELECT substr(created_at,1,10) AS date,COUNT(*) AS count,SUM(size) AS bytes FROM images WHERE state='ready' AND created_at>=? GROUP BY date").all(new Date(Date.now()-6*86400_000).toISOString().slice(0,10)) as Row[];
     const dailyUploads=Array.from({ length:7 },(_,i)=>{ const date=new Date(Date.now()-(6-i)*86400_000).toISOString().slice(0,10);const record=daily.find(d=>d.date===date);return { date,count:record?.count??0,bytes:record?.bytes??0 }; });
     const recentAudit=db.prepare("SELECT a.id,COALESCE(u.name,'系统 / 外部接口') AS actor,a.action,a.target,a.detail,a.created_at AS createdAt FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 12").all();
-    return c.json({ users:users.count,images:images.count,usedBytes:images.bytes+avatarBytes,quotaBytes:users.quota||0,pendingRequests:pending.count,uploadsToday:dailyUploads.find(d=>d.date===today)?.count??0,dailyUploads,recentAudit });
+    return c.json({ users:users.count,images:images.count,usedBytes:images.bytes+avatarBytes,quotaBytes:users.quota||0,pendingRequests:pending.count,pendingFeedback,uploadsToday:dailyUploads.find(d=>d.date===today)?.count??0,dailyUploads,recentAudit });
   });
   app.get('/api/admin/users',c=>{
     const search=z.string().max(100).parse(c.req.query('search')||'');
@@ -622,9 +690,9 @@ export function createApp(db: DB, config: AppConfig) {
 
   const storageView=(row:Row) => {
     const original=decryptConfig(row.config,config.encryptionKey) as StorageConfig;
-    const { secretAccessKey,password,...safe }=original;
+    const { secretAccessKey,password,botToken,...safe }=original;
     const stats=db.prepare("SELECT COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM (SELECT size FROM images WHERE storage_id=? AND state='ready' UNION ALL SELECT size FROM avatars WHERE storage_id=?)").get(row.id,row.id) as Row;
-    return { id:row.id,name:row.name,kind:row.kind,active:Boolean(row.active),config:safe,hasSecrets:Boolean(secretAccessKey||password),imageCount:stats.count,usedBytes:stats.bytes,createdAt:row.created_at };
+    return { id:row.id,name:row.name,kind:row.kind,active:Boolean(row.active),config:safe,hasSecrets:Boolean(secretAccessKey||password||botToken),imageCount:stats.count,usedBytes:stats.bytes,createdAt:row.created_at };
   };
   app.get('/api/admin/storage',c=>c.json({ providers:(db.prepare('SELECT * FROM storage_providers ORDER BY created_at').all() as Row[]).map(storageView) }));
   app.post('/api/admin/storage',async c=>{
@@ -643,9 +711,12 @@ export function createApp(db: DB, config: AppConfig) {
     const row=storageRow(c.req.param('id'));
     if (row.kind!==input.kind) throw new HTTPException(400, { message:'存储类型不能修改，请新建配置' });
     const previous=decryptConfig(row.config,config.encryptionKey) as StorageConfig;
-    const merged={ ...input.config,secretAccessKey:input.config.secretAccessKey||previous.secretAccessKey,password:input.config.password||previous.password };
+    const merged={ ...input.config,secretAccessKey:input.config.secretAccessKey||previous.secretAccessKey,password:input.config.password||previous.password,
+      botToken:input.config.botToken||previous.botToken };
     const count=db.prepare('SELECT (SELECT COUNT(*) FROM images WHERE storage_id=?)+(SELECT COUNT(*) FROM avatars WHERE storage_id=?) AS count').get(row.id,row.id) as Row;
-    if (count.count>0 && ['endpoint','bucket','path','region','forcePathStyle'].some(key => (merged as Row)[key] !== (previous as Row)[key])) throw new HTTPException(409, { message:'此存储已有图片，不能修改其位置；请新建配置后切换' });
+    const changedBot = row.kind === 'telegram' && merged.botToken?.split(':')[0] !== previous.botToken?.split(':')[0];
+    const moved = ['endpoint','bucket','path','region','forcePathStyle','chatId'].some(key => (merged as Row)[key] !== (previous as Row)[key]);
+    if (count.count>0 && (moved || changedBot)) throw new HTTPException(409, { message:'此存储已有图片，不能修改其位置或更换机器人，请新建配置后切换' });
     validateStorage(input.kind,merged);
     db.prepare('UPDATE storage_providers SET name=?,config=? WHERE id=?').run(input.name,encryptConfig(merged,config.encryptionKey),row.id);
     audit(db,c.get('user').id,'storage.update',row.id,'更新配置（不记录凭据）');
@@ -665,7 +736,7 @@ export function createApp(db: DB, config: AppConfig) {
       return c.json({ ok:true,message:'写入、读取和删除均正常' });
     } catch {
       if (putStarted) { try { await store.delete(key); } catch { audit(db,c.get('user').id,'storage.test.cleanup',row.id,`需手动清理测试对象 ${key}`); } }
-      throw new HTTPException(502, { message:'连接测试失败，请检查端点、凭据与读写权限' });
+      throw new HTTPException(502, { message:row.kind === 'telegram' ? '连接测试失败，请检查 Bot Token、聊天 ID、发帖与删除权限和服务器网络' : '连接测试失败，请检查端点、凭据与读写权限' });
     }
   });
   app.post('/api/admin/storage/:id/activate',c=>{
@@ -770,6 +841,7 @@ export function createApp(db: DB, config: AppConfig) {
   });
 
   app.onError((error,c)=>{
+    if (error instanceof RateLimitError) c.header('Retry-After', String(error.retryAfter));
     if (error instanceof HTTPException) return c.json({ error:error.message },error.status);
     if (error instanceof ZodError) return c.json({ error:error.issues[0]?.message||'输入内容无效' },400);
     console.error('请求处理失败:',error.name,error.message.replace(/https?:\/\/\S+/g,'[endpoint]'));

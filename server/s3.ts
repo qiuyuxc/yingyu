@@ -3,9 +3,10 @@ import { crc32 } from 'node:zlib';
 import { HTTPException } from 'hono/http-exception';
 import type { S3Connection, S3AccessEntry } from '../shared/types.js';
 import type { AppConfig } from './config.js';
-import { getSettings, now, transaction, type DB, type Row } from './db.js';
+import { now, transaction, uploadSettings, type DB, type Row } from './db.js';
 import type { createImageService } from './images.js';
-import { decryptConfig, encryptConfig, equalSecret, type RateLimiter } from './security.js';
+import { decryptConfig, encryptConfig, equalSecret, RateLimitError } from './security.js';
+import type { createProtectionService } from './protection.js';
 
 const region = 'us-east-1';
 const algorithm = 'AWS4-HMAC-SHA256';
@@ -37,7 +38,8 @@ function errorResponse(error: unknown) {
   const { code, status, message } = failure;
   const escaped = message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${escaped}</Message></Error>`, {
-    status, headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-store' },
+    status, headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-store',
+      ...(error instanceof RateLimitError ? { 'Retry-After': String(error.retryAfter) } : {}) },
   });
 }
 
@@ -151,7 +153,7 @@ function checkUploadChecksums(request: Request, body: Buffer, etag: string) {
   return result;
 }
 
-export function createS3Service(db: DB, config: AppConfig, images: ReturnType<typeof createImageService>, limiter: RateLimiter) {
+export function createS3Service(db: DB, config: AppConfig, images: ReturnType<typeof createImageService>, hit: ReturnType<typeof createProtectionService>['hit']) {
   const connection: S3Connection = { endpoint: `${config.publicUrl}/s3`, region, forcePathStyle: true };
   const list = (userId: string) => ({
     connection,
@@ -175,11 +177,12 @@ export function createS3Service(db: DB, config: AppConfig, images: ReturnType<ty
   });
   const revoke = (userId: string, bucket: string) => db.prepare('DELETE FROM s3_credentials WHERE user_id=? AND bucket=?').run(userId, bucket);
 
-  async function handle(request: Request) {
+  async function handle(request: Request, ip: string) {
     try {
       const url = new URL(request.url);
       const { bucket, key } = targetKey(url.pathname);
       const method = request.method;
+      if (method === 'GET' || method === 'HEAD') hit('readIp', ip);
       const operation = key ? objectOperations[method] : method === 'HEAD' ? 'HeadBucket' : undefined;
       if (!operation || (url.search && url.search !== `?x-id=${operation}`) || request.headers.has('x-amz-copy-source')) {
         throw new S3Error(501, 'NotImplemented', '此端点支持单张图片的 PUT、GET、HEAD、DELETE 和 HeadBucket');
@@ -195,7 +198,7 @@ export function createS3Service(db: DB, config: AppConfig, images: ReturnType<ty
         return new Response(null, { headers });
       }
       if (method === 'PUT' && auth) {
-        limiter.hit('upload:' + auth.userId, 120, 60_000);
+        hit('uploadUser', auth.userId);
         const acl = request.headers.get('x-amz-acl');
         if ((acl !== null && acl !== 'public-read' && acl !== 'private') || [...request.headers.keys()].some(name => name.startsWith('x-amz-grant-'))) {
           throw new S3Error(400, 'InvalidArgument', '图片 ACL 仅支持 public-read 和 private');
@@ -204,7 +207,7 @@ export function createS3Service(db: DB, config: AppConfig, images: ReturnType<ty
         if ((ifNoneMatch !== null && ifNoneMatch !== '*') || request.headers.has('If-Match')) {
           throw new S3Error(501, 'NotImplemented', '条件上传支持 If-None-Match: *');
         }
-        const buffer = await readUpload(request, getSettings(db).maxUploadBytes);
+        const buffer = await readUpload(request, uploadSettings(db).settings.maxUploadBytes);
         const etag = sha256(buffer);
         if (auth.payloadHash !== unsigned && auth.payloadHash !== etag) {
           throw new S3Error(400, 'XAmzContentSHA256Mismatch', '图片与签名中的 SHA-256 不一致');

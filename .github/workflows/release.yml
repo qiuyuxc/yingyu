@@ -60,6 +60,10 @@ jobs:
       RELEASE_VERSION: ${{ needs.version.outputs.number }}
       IMAGE_DIGEST: ${{ needs.ci.outputs.image_digest }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/release-notes
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: yingyu-android-release
@@ -68,8 +72,18 @@ jobs:
         working-directory: release-assets
         run: |
           sha256sum "yingyu-${RELEASE_VERSION}.apk" > SHA256SUMS.txt
-          gh api "repos/${GH_REPO}/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body > "$RUNNER_TEMP/release-notes.md"
-          cat >> "$RUNNER_TEMP/release-notes.md" <<EOF
+          notes="$RUNNER_TEMP/release-notes.md"
+          summary="$GITHUB_WORKSPACE/.github/release-notes/$RELEASE_TAG.md"
+          {
+            if [[ -s "$summary" ]]; then
+              cat "$summary"
+              printf '\n'
+            fi
+            gh api "repos/${GH_REPO}/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body
+          } > "$notes"
+          cat >> "$notes" <<EOF
+
+          ## 下载与部署
 
           Android 安装包使用 Release 构建，支持 Android 8.0 及以上，通过 HTTPS 连接自建站点。SHA256SUMS.txt 提供安装包校验值。
 

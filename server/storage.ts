@@ -3,6 +3,10 @@ import { dirname, resolve, sep } from 'node:path';
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { HTTPException } from 'hono/http-exception';
 import type { StorageConfig, StorageKind } from '../shared/types.js';
+import type { AppConfig } from './config.js';
+import type { DB, Row } from './db.js';
+import { decryptConfig } from './security.js';
+import { createTelegramStore, validateTelegram, type TelegramContext } from './telegram.js';
 
 export interface ObjectStore {
   put(key: string, data: Buffer, mime: string): Promise<void>;
@@ -29,6 +33,7 @@ export function validateStorage(kind: StorageKind, config: StorageConfig) {
     catch { throw new HTTPException(400,{message:'请输入有效的 HTTPS 加速域名，可包含路径前缀'}); }
   }
   if (kind === 'local') return;
+  if (kind === 'telegram') return validateTelegram(config);
   let url: URL;
   try { url = new URL(config.endpoint || ''); }
   catch { throw new HTTPException(400, { message: '请输入有效的存储端点地址' }); }
@@ -46,7 +51,12 @@ export function validateStorage(kind: StorageKind, config: StorageConfig) {
   }
 }
 
-export function createStore(kind: StorageKind, config: StorageConfig, dataDir: string): ObjectStore {
+export function providerStore(db: DB, app: AppConfig, provider: Row) {
+  const config = decryptConfig(provider.config, app.encryptionKey);
+  return createStore(provider.kind, config, app.dataDir, { db, storageId: provider.id, encryptionKey: app.encryptionKey });
+}
+
+export function createStore(kind: StorageKind, config: StorageConfig, dataDir: string, context?: TelegramContext): ObjectStore {
   if (kind === 'local') {
     const base = resolve(dataDir, 'objects');
     const path = (key: string) => { safeKey(key); const file = resolve(base,key); if (!file.startsWith(base+sep)) throw new Error('无效路径'); return file; };
@@ -57,6 +67,10 @@ export function createStore(kind: StorageKind, config: StorageConfig, dataDir: s
     };
   }
   validateStorage(kind,config);
+  if (kind === 'telegram') {
+    if (!context) throw new Error('Telegram 需要持久化文件记录');
+    return createTelegramStore(config, context);
+  }
   if (kind === 's3' || kind === 'r2') {
     const client = new S3Client({
       endpoint: config.endpoint,
